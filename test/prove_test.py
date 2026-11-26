@@ -633,6 +633,33 @@ class OutOfDate(unittest.TestCase):
             self.assertEqual(os.path.dirname(made), os.path.join(folder, "runs"))
             self.assertTrue(os.path.basename(made).startswith("my-repo-"))
 
+    def test_setup_takes_turns_and_doctor_waits_for_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            before = os.environ.get("FLASHTEAMS_PROVE_DIR")
+            os.environ["FLASHTEAMS_PROVE_DIR"] = folder
+            install = prove.install
+            try:
+                lock = prove.setup_lock()
+                self.assertTrue(prove.wait_for_setup(0))
+                # Another setup installing now: nothing else starts.
+                open(lock, "w").close()
+                self.assertFalse(prove.wait_for_setup(0))
+                # One that died long ago is ignored, and its file cleared.
+                long_ago = os.path.getmtime(lock) - prove.SETUP_LOCK_OLD - 5
+                os.utime(lock, (long_ago, long_ago))
+                self.assertTrue(prove.wait_for_setup(0))
+                held = []
+                prove.install = lambda args, root: held.append(os.path.exists(lock)) or 0
+                self.assertEqual(prove.setup(None), 0)
+                self.assertEqual(held, [True])
+                self.assertFalse(os.path.exists(lock))
+            finally:
+                prove.install = install
+                if before is None:
+                    del os.environ["FLASHTEAMS_PROVE_DIR"]
+                else:
+                    os.environ["FLASHTEAMS_PROVE_DIR"] = before
+
 
 if __name__ == "__main__":
     unittest.main()

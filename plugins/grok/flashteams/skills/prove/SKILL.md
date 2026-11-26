@@ -101,6 +101,9 @@ run them outside the sandbox when Codex asks.
    checksum the helper pins. They go in `~/.flashteams/prove`; nothing is
    added to Python. Tell the person that, and that cvc5's build includes
    the GMP library under the LGPL. Run it only when they agree.
+   Flash Console installs the two itself, in the background, when a
+   check starts from it, and `doctor` waits for an install under way, so
+   there this step is seldom needed.
 
 4. **List the pieces.** Find every piece of code the rule is about, with
    the code map when the product has one (`flashteams query_codebase`,

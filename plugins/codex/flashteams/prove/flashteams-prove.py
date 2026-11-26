@@ -69,6 +69,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import zipfile
 
@@ -272,10 +273,63 @@ def setup_lean(root):
     print(f"Lean {pin['version']}: installed, checksum matched")
 
 
+# A setup holds this file while it installs, so two at once (Flash Console
+# installing in the background as an agent starts a check) do not collide,
+# and doctor waits for one rather than calling its tools missing. One left
+# by a setup that died is ignored once this old, in seconds.
+SETUP_LOCK_OLD = 30 * 60
+DOCTOR_WAITS = 180
+
+
+def setup_lock():
+    return os.path.join(prove_dir(), "setup.lock")
+
+
+def setup_running():
+    try:
+        return time.time() - os.path.getmtime(setup_lock()) < SETUP_LOCK_OLD
+    except OSError:
+        return False
+
+
+def wait_for_setup(limit):
+    """Waits while another setup installs here, up to `limit` seconds. True when none is running."""
+    end = time.monotonic() + limit
+    while setup_running():
+        if time.monotonic() >= end:
+            return False
+        time.sleep(1)
+    return True
+
+
 def setup(args):
     root = prove_dir()
     os.makedirs(os.path.join(root, "lib"), exist_ok=True)
     os.makedirs(os.path.join(root, "tools"), exist_ok=True)
+    lock = setup_lock()
+    while True:
+        if not wait_for_setup(SETUP_LOCK_OLD):
+            raise Refusal("Another setup has been installing here for a long time. Try again shortly.", 2)
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except FileExistsError:
+            if not setup_running():
+                # Left by a setup that died.
+                try:
+                    os.remove(lock)
+                except OSError:
+                    pass
+    try:
+        return install(args, root)
+    finally:
+        try:
+            os.remove(lock)
+        except OSError:
+            pass
+
+
+def install(args, root):
     pin = PINS["sqlglot"]
     if os.path.isdir(os.path.join(sqlglot_dir(), "sqlglot")):
         print(f"sqlglot {pin['version']}: already here")
@@ -336,6 +390,8 @@ def find_postgres():
 
 
 def doctor(_args):
+    if not wait_for_setup(DOCTOR_WAITS):
+        print("A setup is still installing here. What follows is what is here so far: run doctor again shortly.\n")
     pin = PINS["sqlglot"]
     have_parser = os.path.isdir(os.path.join(sqlglot_dir(), "sqlglot"))
     print(f"sqlglot {pin['version']} (reads the SQL): {'installed' if have_parser else 'missing'}")
