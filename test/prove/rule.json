@@ -1,0 +1,8 @@
+{
+ "family": "postgres-read-policies",
+ "person": "auth.uid()",
+ "role": "authenticated",
+ "membership": {"table": "organization_members", "person": "user_id", "group": "organization_id", "status": "status", "role": "role"},
+ "group_column": "organization_id",
+ "allow": {"statuses": ["active"], "own_row": true, "rows_without_group": true}
+}

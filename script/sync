@@ -15,7 +15,7 @@
 #
 # The three audit skills and the scan helper they run are the same for
 # every agent. Each skill finds the helper two folders above its own, in
-# scan/.
+# scan/. The prove skill and its helper, in prove/, work the same way.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -27,17 +27,21 @@ design='flash-design'
 review='visual-qa'
 # The Roadmap: features planned across products, and what is tagged to them.
 plan='roadmap'
+# Checking code against a written rule, with a solver on this computer.
+rules='prove'
 
 for plugin in plugins/claude/flashteams plugins/codex/flashteams plugins/grok/flashteams; do
-  mkdir -p "$plugin/hooks" "$plugin/skills/flashteams" "$plugin/scan"
+  mkdir -p "$plugin/hooks" "$plugin/skills/flashteams" "$plugin/scan" "$plugin/prove"
   cp shared/hooks/flashteams-hook.pl shared/hooks/flashteams-hook.sh "$plugin/hooks/"
   cp shared/skills/flashteams/SKILL.md "$plugin/skills/flashteams/"
-  for skill in $audits $design $review $plan; do
+  for skill in $audits $design $review $plan $rules; do
     mkdir -p "$plugin/skills/$skill"
     cp "shared/skills/$skill/SKILL.md" "$plugin/skills/$skill/"
   done
   cp shared/scan/flashteams-scan.pl "$plugin/scan/"
   chmod 755 "$plugin/scan/flashteams-scan.pl"
+  cp shared/prove/flashteams-prove.py "$plugin/prove/"
+  chmod 755 "$plugin/prove/flashteams-prove.py"
 done
 
 mkdir -p plugins/claude/flashteams/bin

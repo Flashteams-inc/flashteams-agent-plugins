@@ -1,0 +1,10 @@
+{
+ "piece": {"target_kind": "function", "target_name": "Reserve", "path": "test/prove/code/pricing.py"},
+ "files": ["test/prove/code/pricing.py"],
+ "runner": ["python3", "test/prove/code/run.py", "Reserve"],
+ "kind": "sequence",
+ "state": {"available": {"type": "int"}, "reserved": {"type": "int"}},
+ "inputs": {"action": {"type": "choice", "of": ["reserve", "release", "use"]}, "amount": {"type": "int", "min": 0, "max": 500}},
+ "init": "(and (= available 100) (= reserved 0))",
+ "rule": "(>= available 0)"
+}

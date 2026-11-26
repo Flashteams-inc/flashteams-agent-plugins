@@ -30,7 +30,7 @@ my $CODEX      = $PLUGINS{codex}{flashteams};
 my $CODEX_MCP  = $PLUGINS{codex}{'flashteams-mcp'};
 my $GROK       = $PLUGINS{grok}{flashteams};
 my $GROK_MCP   = $PLUGINS{grok}{'flashteams-mcp'};
-my $RELEASE = '1.12.1';
+my $RELEASE = '1.13.0';
 my $MCP_URL = 'https://flashteams-mcp-server.nisitha.workers.dev/mcp';
 my $MCP_SERVER = { mcpServers => { flashteams => { type => 'http', url => $MCP_URL } } };
 
@@ -94,8 +94,8 @@ is($hook_version, $RELEASE, "the hook is version $RELEASE");
     is_deeply(
         [files_in($CLAUDE)],
         [qw(.claude-plugin/plugin.json bin/flashteams hooks/flashteams-hook.pl hooks/flashteams-hook.sh
-            hooks/hooks.json scan/flashteams-scan.pl skills/architecture-review/SKILL.md skills/flash-design/SKILL.md skills/flashteams/SKILL.md
-            skills/roadmap/SKILL.md skills/security-audit/SKILL.md skills/sql-audit/SKILL.md skills/visual-qa/SKILL.md)],
+            hooks/hooks.json prove/flashteams-prove.py scan/flashteams-scan.pl skills/architecture-review/SKILL.md skills/flash-design/SKILL.md skills/flashteams/SKILL.md
+            skills/prove/SKILL.md skills/roadmap/SKILL.md skills/security-audit/SKILL.md skills/sql-audit/SKILL.md skills/visual-qa/SKILL.md)],
         'the Claude Code flashteams plugin holds the hooks, the skills, the scan helper and the shim'
     );
     ok(-x "$ROOT/$CLAUDE/bin/flashteams", 'the Claude Code shim is executable');
@@ -181,8 +181,8 @@ is($hook_version, $RELEASE, "the hook is version $RELEASE");
     is_deeply(
         [files_in($CODEX)],
         [qw(.codex-plugin/plugin.json hooks/flashteams-hook.pl hooks/flashteams-hook.sh hooks/hooks.json
-            scan/flashteams-scan.pl skills/architecture-review/SKILL.md skills/flash-design/SKILL.md skills/flashteams/SKILL.md
-            skills/roadmap/SKILL.md skills/security-audit/SKILL.md skills/sql-audit/SKILL.md skills/visual-qa/SKILL.md)],
+            prove/flashteams-prove.py scan/flashteams-scan.pl skills/architecture-review/SKILL.md skills/flash-design/SKILL.md skills/flashteams/SKILL.md
+            skills/prove/SKILL.md skills/roadmap/SKILL.md skills/security-audit/SKILL.md skills/sql-audit/SKILL.md skills/visual-qa/SKILL.md)],
         'the Codex flashteams plugin holds the hooks, the skills and the scan helper'
     );
     is_deeply(
@@ -233,8 +233,8 @@ is($hook_version, $RELEASE, "the hook is version $RELEASE");
     is_deeply(
         [files_in($GROK)],
         [qw(.grok-plugin/plugin.json hooks/flashteams-hook.pl hooks/flashteams-hook.sh hooks/hooks.json
-            scan/flashteams-scan.pl skills/architecture-review/SKILL.md skills/flash-design/SKILL.md skills/flashteams/SKILL.md
-            skills/roadmap/SKILL.md skills/security-audit/SKILL.md skills/sql-audit/SKILL.md skills/visual-qa/SKILL.md)],
+            prove/flashteams-prove.py scan/flashteams-scan.pl skills/architecture-review/SKILL.md skills/flash-design/SKILL.md skills/flashteams/SKILL.md
+            skills/prove/SKILL.md skills/roadmap/SKILL.md skills/security-audit/SKILL.md skills/sql-audit/SKILL.md skills/visual-qa/SKILL.md)],
         'the Grok CLI flashteams plugin holds the hooks, the skills and the scan helper'
     );
     is_deeply(
@@ -529,6 +529,54 @@ for my $plugin ($CLAUDE, $CODEX, $GROK) {
     ok(-x "$ROOT/$plugin/scan/flashteams-scan.pl", "$plugin: the scan helper is executable");
 }
 ok(-x "$ROOT/shared/scan/flashteams-scan.pl", 'shared/scan/flashteams-scan.pl is executable');
+
+# The prove skill and the helper it runs: the same in every agent's
+# flashteams plugin, and in no MCP plugin.
+for my $plugin ($CLAUDE, $CODEX, $GROK) {
+    for my $file ('prove/flashteams-prove.py', 'skills/prove/SKILL.md') {
+        is(slurp("$plugin/$file"), slurp("shared/$file"), "$plugin/$file matches shared/$file (run script/sync)");
+    }
+    ok(-x "$ROOT/$plugin/prove/flashteams-prove.py", "$plugin: the prove helper is executable");
+}
+ok(-x "$ROOT/shared/prove/flashteams-prove.py", 'shared/prove/flashteams-prove.py is executable');
+ok(!-e "$ROOT/$_/skills/prove" && !-e "$ROOT/$_/prove", "$_ has no prove skill") for $CLAUDE_MCP, $CODEX_MCP, $GROK_MCP;
+{
+    my $skill = slurp('shared/skills/prove/SKILL.md');
+    my ($frontmatter) = $skill =~ /\A---\n(.*?\n)---\n/s;
+    my @keys = map { /\A([A-Za-z-]+):/ ? $1 : '?' } split /\n/, $frontmatter // '';
+    is("@keys", 'name description', "the prove skill's frontmatter has only a name and a description");
+    my ($description) = $skill =~ /\A---\nname: prove\ndescription: (Use when [^\n]+)\n---\n/;
+    ok($description, 'the prove skill is named prove and says when to use it');
+    cmp_ok(length($description // ''), '<=', 1024, 'the prove skill description fits both agents');
+    like($skill, qr{\.\./\.\./prove/flashteams-prove\.py}, 'prove: the helper is two folders above the skill');
+    like($skill, qr/base directory/, "prove: Claude Code's base directory gives the helper's path");
+    like($skill, qr/path of this `SKILL\.md`/, "prove: Codex's skill path gives the helper's path");
+    like($skill, qr/python3 "HELPER" \Q$_\E/, "prove: the skill runs the helper's $_") for qw(doctor setup query check model examples steps send folder stale);
+    like($skill, qr/\Q$_\E/, "prove: $_, through the command or MCP") for qw(list_code_rules record_code_rule record_rule_results);
+    like($skill, qr/wait for a yes/, 'prove installs only when the person agrees');
+    like($skill, qr/Nothing is checked until they approve it/, 'prove checks nothing before the wording is approved');
+    like($skill, qr/The helper gives every answer, never you/, 'prove never changes an answer or translates a policy by hand');
+    like($skill, qr/Never bend a model, a range or an\s+assumption to make a rule hold/, 'prove never bends a model to make a rule hold');
+    like($skill, qr/An answer that is\s+out of date says nothing about the code as it is now/, 'prove never reads an out-of-date answer as current');
+    like($skill, qr/Show them cases, too/, 'prove shows what the rule allows and forbids before it is approved');
+    like($skill, qr/Never change a\s+step's code or finding/, 'prove never changes what the analysis shows');
+    like($skill, qr/\Q$_\E/, "prove: the analysis uses $_") for qw(analysis__new analysis__grant analysis__run analysis__save_step analysis__answer);
+    like($skill, qr/never a copy of its logic/, "prove: the runner calls the real code");
+    like($skill, qr/Never run a piece against production/, 'prove runs code only where it is safe');
+    like($skill, qr/python3 "HELPER" setup --lean` only when they\s+agree/, 'prove installs Lean only when the person agrees');
+    like($skill, qr/correct the proof,\s+never the statement/, 'prove never changes the statement to fit a proof');
+    like($skill, qr/never holds/, 'prove never calls an unread piece holds');
+    like($skill, qr/Never say "proven\s+for every input"/, 'prove says how far a holds reaches');
+    like($skill, qr/Only read the database/, 'prove only reads the database');
+    like($skill, qr/only when the person agrees, and say they are unconfirmed/, 'prove holds back breaks not seen on a real database');
+    like($skill, qr/Never commit anything/, 'prove never commits');
+    like($skill, qr/Never print or repeat a secret's value/, 'prove never repeats a secret');
+    my $helper = slurp('shared/prove/flashteams-prove.py');
+    like($helper, qr{\A#!/usr/bin/env python3\n}, 'the prove helper is a Python program');
+    unlike($helper, qr/-gpl\.zip/, 'the prove helper pins no GPL build of the solver');
+    like($helper, qr{https://github\.com/leanprover/lean4/releases/download/v[\d.]+/}, "the prove helper takes Lean from Lean's own release page");
+    unlike($helper, qr/verify\s*=\s*False|_create_unverified_context|--insecure/, 'the prove helper never turns certificate checks off');
+}
 for my $plugin ($CLAUDE_MCP, $CODEX_MCP, $GROK_MCP) {
     ok(!-e "$ROOT/$plugin/scan", "$plugin has no scan helper");
     ok(!-e "$ROOT/$plugin/skills/$_", "$plugin has no $_ skill") for @AUDITS;

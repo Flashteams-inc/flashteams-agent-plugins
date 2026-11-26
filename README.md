@@ -246,6 +246,86 @@ not checked, instead of leaving "0 findings" to read as clean. A
 dependency check that fails is tried once more without asking the package
 servers for a Maven project's indirect dependencies, and says so.
 
+## Checking code against a rule
+
+Ask the agent to check the code against a rule, such as "a price is never
+below zero", "credits are never created or lost, whatever order the calls
+come in" or "only an active member of an organization reads that
+organization's rows". The `prove` skill writes the sentence in exact form,
+has you approve the wording, and then checks every piece of code the rule
+is about on your computer. Each piece gets one answer:
+
+- **holds**: nothing breaks the rule, as far as the answer says it
+  reaches.
+- **disproved**: an input, or a sequence of actions, that breaks the rule,
+  seen by running the code itself.
+- **not settled**: the answer waits on something, which it names.
+
+It works two ways:
+
+- **A database's read policies** (PostgreSQL row-level security): the
+  helper reads every policy itself and turns each into a question for a
+  solver. Nobody writes a model.
+- **Any other code that can be run**: the agent writes a small model of
+  the piece. The helper picks the inputs, runs your code and the model on
+  each, and claims nothing if they ever differ. It then asks the solver
+  whether anything breaks the rule in the model. For a rule about every
+  sequence of actions it asks whether the rule is true at the start and
+  whether any single action can make it false, which covers sequences of
+  any length. Every break the solver finds is run on your code before it
+  is reported. A piece that holds says so for the model, and says on how
+  many generated inputs the model agreed with your code.
+
+When the solver cannot decide, the agent can write a proof instead, which
+the [Lean](https://lean-lang.org) proof checker confirms step by step. The
+helper states the goal itself from the approved rule, refuses a proof with
+a step left unproved, and replays it in Lean's second checker.
+
+The skill's helper, `flashteams-prove.py`, needs Python 3.9 or later and
+adds nothing to it:
+
+- **`setup`** downloads the [cvc5](https://github.com/cvc5/cvc5) solver and
+  the [sqlglot](https://github.com/tobymao/sqlglot) SQL parser into
+  `~/.flashteams/prove`, each from its maker's own release page, and keeps
+  each only when it matches the checksum the helper pins. The agent asks
+  before it runs this. cvc5 is under the BSD license and its build includes
+  the GMP library under the LGPL; sqlglot is under the MIT license. Neither
+  is part of this repository.
+- **`setup --lean`** adds Lean 4, the same way, from Lean's own release
+  page: an 860 MB download that takes 3 GB of disk. Only rules the solver
+  cannot decide need it, and the agent asks first. Lean is under the
+  Apache 2.0 license and is not part of this repository.
+- **`model`** checks any code through a model of it, as described above,
+  and writes every question it asked the solver or Lean to the work
+  folder.
+- **`examples`** lists cases a rule allows and cases it forbids, taken from
+  the rule alone, in pairs where one value differs. The agent shows them
+  with the wording you approve, so a rule that says something other than
+  you meant shows before anything is checked.
+- **`stale`** compares the files each piece was checked against with the
+  files in your checkout, and lists the answers a change has put out of
+  date. It ends with exit code 4 when there are any.
+- **`steps`** writes the results as the steps of an analysis. In Flash
+  Console the agent runs them in your Analysis tab: the cases the rule
+  allows and forbids, every piece with its answer, and for each piece a
+  chart of the model's answers against your code's.
+- **`query`** prints the one read-only statement that reads the database's
+  catalogue: its policies, tables and columns, enum types and the helper
+  functions the policies call. It reads no rows of data.
+- **`check`** turns each read policy into a question for the solver,
+  without anyone translating it by hand, and writes every piece and every
+  question it asked to the work folder. A policy it cannot read is not
+  settled, never holds. When PostgreSQL is on your computer it makes a
+  scratch database from the catalogue, with none of your rows, tries each
+  break there, and removes it.
+- **`send`** records the results in FlashTeams (`record_rule_results`),
+  where they show in the Factory Floor's Security tab under Rules. A break
+  that was not seen on a real database is held back until you agree to send
+  it.
+
+A rule keeps every wording it has had. Approving a rule and rewording one
+are for owners, admins, executives and project managers.
+
 ## Visual QA
 
 From 1.9.8 the `flashteams` plugin has a `visual-qa` skill, for both
@@ -1039,6 +1119,7 @@ plugins/claude/flashteams/          the Claude Code plugin
   hooks/flashteams-hook.sh          copy of shared/hooks/
   hooks/flashteams-hook.pl          copy of shared/hooks/
   scan/flashteams-scan.pl           copy of shared/scan/, the audits' helper
+  prove/flashteams-prove.py         copy of shared/prove/, the prove skill's helper
   skills/flashteams/                copy of shared/skills/, plus allowed-tools
   skills/security-audit/            copies of shared/skills/
   skills/sql-audit/

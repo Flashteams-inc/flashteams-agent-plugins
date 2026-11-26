@@ -22,6 +22,16 @@ perl -c test/windows.t
 perl -c test/ask.t
 perl -c test/scan.t
 
+step "Python compiles the prove helper and its tests"
+if command -v python3 >/dev/null 2>&1; then
+  python3 -m py_compile shared/prove/flashteams-prove.py test/prove_test.py
+elif [ -n "${CI:-}" ]; then
+  echo "Python 3 is required in CI" >&2
+  exit 1
+else
+  echo "Python 3 is not installed, so this step was skipped (CI runs it)"
+fi
+
 step "ShellCheck"
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck shared/hooks/flashteams-hook.sh shared/bin/flashteams script/check script/sync
@@ -78,5 +88,10 @@ fi
 
 step "Tests"
 prove test/
+# The prove helper's own tests. Those that ask the solver are skipped, and
+# say so, until its pinned tools are installed (flashteams-prove.py setup).
+if command -v python3 >/dev/null 2>&1; then
+  python3 test/prove_test.py
+fi
 
 printf '\nAll checks passed.\n'

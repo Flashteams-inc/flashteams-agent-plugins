@@ -1,0 +1,10 @@
+{
+ "piece": {"target_kind": "function", "target_name": "Credits", "path": "test/prove/code/pricing.py"},
+ "files": ["test/prove/code/pricing.py"],
+ "runner": ["python3", "test/prove/code/run.py", "Credits"],
+ "kind": "sequence",
+ "state": {"balance": {"type": "int"}},
+ "inputs": {"action": {"type": "choice", "of": ["add", "spend"]}, "amount": {"type": "int", "min": 0, "max": 1000}},
+ "init": "(= balance 0)",
+ "rule": "(>= balance 0)"
+}

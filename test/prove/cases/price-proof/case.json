@@ -1,0 +1,12 @@
+{
+ "piece": {"target_kind": "function", "target_name": "price, by a written proof", "path": "test/prove/code/pricing.py"},
+ "files": ["test/prove/code/pricing.py"],
+ "runner": ["python3", "test/prove/code/run.py", "price"],
+ "inputs": {"amount": {"type": "int", "min": 0, "max": 1000000}, "member": {"type": "bool"}, "coupon": {"type": "int", "min": 0, "max": 1000000}},
+ "outputs": {"total": {"type": "int"}},
+ "rule": "(and (>= total 0) (<= total amount))",
+ "lean": {
+  "statement": "∀ (amount coupon : Int) (member : Bool), 0 ≤ amount → 0 ≤ coupon → 0 ≤ price amount member coupon ∧ price amount member coupon ≤ amount",
+  "outputs": {"total": "price {amount} {member} {coupon}"}
+ }
+}

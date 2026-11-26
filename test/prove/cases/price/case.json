@@ -1,0 +1,8 @@
+{
+ "piece": {"target_kind": "function", "target_name": "price", "path": "test/prove/code/pricing.py"},
+ "files": ["test/prove/code/pricing.py"],
+ "runner": ["python3", "test/prove/code/run.py", "price"],
+ "inputs": {"amount": {"type": "int", "min": 0, "max": 1000000}, "member": {"type": "bool"}, "coupon": {"type": "int", "min": 0, "max": 1000000}},
+ "outputs": {"total": {"type": "int"}},
+ "rule": "(and (>= total 0) (<= total amount))"
+}
