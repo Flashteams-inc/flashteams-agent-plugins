@@ -1,0 +1,16 @@
+{
+  "name": "flashteams",
+  "version": "1.14.0",
+  "description": "FlashTeams in Cursor through Flash Console: a skill for using the flashteams command, security, SQL and architecture audits recorded in FlashTeams, checking code against a written rule, Flash Design spaces to plan UI in, visual QA of a branch drawn before and after in Flash Console's Diagrams, roadmap features and the designs, analyses and work tagged to them, and hooks that tell Flash Console what Cursor's agent is doing.",
+  "author": {
+    "name": "FlashTeams"
+  },
+  "homepage": "https://github.com/Flashteams-inc/flashteams-agent-plugins",
+  "repository": "https://github.com/Flashteams-inc/flashteams-agent-plugins",
+  "license": "MIT",
+  "keywords": [
+    "flashteams",
+    "flash-console",
+    "tasks"
+  ]
+}

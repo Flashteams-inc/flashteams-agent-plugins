@@ -1,0 +1,21 @@
+{
+  "name": "flashteams",
+  "owner": {
+    "name": "FlashTeams"
+  },
+  "metadata": {
+    "description": "FlashTeams for Cursor: every FlashTeams tool through Flash Console, live agent status in Flash Console, and an optional MCP server."
+  },
+  "plugins": [
+    {
+      "name": "flashteams",
+      "source": "./plugins/cursor/flashteams",
+      "description": "Gives Cursor the FlashTeams skills for Flash Console's flashteams command, and tells Flash Console what Cursor's agent is doing."
+    },
+    {
+      "name": "flashteams-mcp",
+      "source": "./plugins/cursor/flashteams-mcp",
+      "description": "Optional: the FlashTeams MCP server, with your own FlashTeams sign-in, and a skill for working your next task."
+    }
+  ]
+}

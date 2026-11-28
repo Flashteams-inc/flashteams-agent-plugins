@@ -162,6 +162,8 @@ computer, which an agent's sandbox can block. The message then says so.
   sandbox, and the person approves it.
 - **Claude Code:** the person adds the Flash Console socket to
   `sandbox.network.allowUnixSockets` in their settings.
+- **Cursor:** run the same command again outside the sandbox when Cursor
+  offers to, and the person approves it.
 
 Never ask for a FlashTeams token or handle one. Use the `flashteams`
 command, or the FlashTeams MCP tools when the optional `flashteams-mcp`

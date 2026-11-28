@@ -36,12 +36,13 @@ step "ShellCheck"
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck shared/hooks/flashteams-hook.sh shared/bin/flashteams script/check script/sync
   # Each hook command in every hooks.json file, and the guard script it
-  # hands to sh -c, checked as an sh script of its own. Claude Code's and
-  # Grok CLI's commands start with $(exit 0); which stops PowerShell on a
-  # Windows PC without Git Bash and does nothing in sh. ShellCheck would
+  # hands to sh -c, checked as an sh script of its own. Claude Code's, Grok
+  # CLI's and Cursor's commands start with $(exit 0); which stops
+  # PowerShell on a Windows PC and does nothing in sh. ShellCheck would
   # take it for a mistake, so it is checked by test/manifests.t instead, and
   # left out here. Codex's commandWindows is PowerShell, which
-  # test/windows.t checks.
+  # test/windows.t checks. Cursor lists its handlers under each event with
+  # no matcher groups around them.
   commands=$(mktemp -d)
   trap 'rm -rf "$commands"' EXIT
   perl -MJSON::PP -e '
@@ -50,7 +51,7 @@ if command -v shellcheck >/dev/null 2>&1; then
     for my $file (@files) {
       open(my $fh, "<", $file) or die "$file: $!";
       my $config = decode_json(do { local $/; <$fh> });
-      for my $handler (map { @{ $_->{hooks} } } map { @$_ } values %{ $config->{hooks} }) {
+      for my $handler (map { $_->{hooks} ? @{ $_->{hooks} } : $_ } map { @$_ } values %{ $config->{hooks} }) {
         (my $command = $handler->{command}) =~ s/\A\$\(exit 0\); //;
         my ($guard) = $command =~ /\Ash -c \x27([^\x27]*)\x27 sh /;
         for my $script (grep { defined && !$seen{$_}++ } $command, $guard) {
@@ -59,7 +60,7 @@ if command -v shellcheck >/dev/null 2>&1; then
         }
       }
     }' "$commands" plugins/claude/flashteams/hooks/hooks.json plugins/codex/flashteams/hooks/hooks.json \
-    plugins/grok/flashteams/hooks/hooks.json
+    plugins/grok/flashteams/hooks/hooks.json plugins/cursor/flashteams/hooks/hooks.json
   shellcheck "$commands"/*.sh
   echo "ShellCheck found nothing"
 elif [ -n "${CI:-}" ]; then

@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "flashteams": {
+      "url": "https://flashteams-mcp-server.nisitha.workers.dev/mcp"
+    }
+  }
+}

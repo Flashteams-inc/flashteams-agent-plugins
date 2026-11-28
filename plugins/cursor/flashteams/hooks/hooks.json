@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "command": "$(exit 0); sh -c '{ set +eux; } 2>/dev/null; f=$1; shift; [ -r \"$f\" ] || exit 0; sh \"$f\" \"$@\" >/dev/null 2>&1; exit 0' sh \"${CURSOR_PLUGIN_ROOT}/hooks/flashteams-hook.sh\" cursor-agent sessionStart",
+        "timeout": 5
+      }
+    ],
+    "beforeSubmitPrompt": [
+      {
+        "command": "$(exit 0); sh -c '{ set +eux; } 2>/dev/null; f=$1; shift; [ -r \"$f\" ] || exit 0; sh \"$f\" \"$@\" >/dev/null 2>&1; exit 0' sh \"${CURSOR_PLUGIN_ROOT}/hooks/flashteams-hook.sh\" cursor-agent beforeSubmitPrompt",
+        "timeout": 5
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "$(exit 0); sh -c '{ set +eux; } 2>/dev/null; f=$1; shift; [ -r \"$f\" ] || exit 0; sh \"$f\" \"$@\" >/dev/null 2>&1; exit 0' sh \"${CURSOR_PLUGIN_ROOT}/hooks/flashteams-hook.sh\" cursor-agent postToolUse",
+        "timeout": 5
+      }
+    ],
+    "postToolUseFailure": [
+      {
+        "command": "$(exit 0); sh -c '{ set +eux; } 2>/dev/null; f=$1; shift; [ -r \"$f\" ] || exit 0; sh \"$f\" \"$@\" >/dev/null 2>&1; exit 0' sh \"${CURSOR_PLUGIN_ROOT}/hooks/flashteams-hook.sh\" cursor-agent postToolUseFailure",
+        "timeout": 5
+      }
+    ],
+    "stop": [
+      {
+        "command": "$(exit 0); sh -c '{ set +eux; } 2>/dev/null; f=$1; shift; [ -r \"$f\" ] || exit 0; sh \"$f\" \"$@\" >/dev/null 2>&1; exit 0' sh \"${CURSOR_PLUGIN_ROOT}/hooks/flashteams-hook.sh\" cursor-agent stop",
+        "timeout": 5
+      }
+    ]
+  }
+}

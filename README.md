@@ -1,8 +1,10 @@
 # FlashTeams agent plugins
 
-Plugins that connect Claude Code, Codex and Grok CLI to FlashTeams. One
-repository serves all three: a Claude Code marketplace, a Codex marketplace
-and a Grok CLI marketplace, each named `flashteams`, each with two plugins.
+Plugins that connect Claude Code, Codex, Grok CLI, Cursor and OpenCode to
+FlashTeams. One repository serves all five: a marketplace each for Claude
+Code, Codex, Grok CLI and Cursor, each named `flashteams`, each with two
+plugins, and for OpenCode, which has no marketplace for skills, the same
+two as folders to copy.
 
 **`flashteams`** works with Flash Console, the FlashTeams terminal, and
 needs no sign-in of its own. It gives the agent:
@@ -19,7 +21,8 @@ needs no sign-in of its own. It gives the agent:
   FlashTeams expects agents to work. Nothing else is loaded up front; the
   agent looks up projects and tasks with the tools when it needs them.
   Claude Code and Codex only: Grok CLI reads nothing a session start's
-  hook prints, so it learns the command from the skill instead.
+  hook prints, so it learns the command from the skill instead, and so do
+  Cursor and OpenCode, which are not briefed yet.
 - **The `flashteams` skill**, which teaches the agent the command and the
   FlashTeams way of working a task.
 - **No Claude Code permission prompt for the `flashteams` command.** Flash
@@ -30,7 +33,10 @@ needs no sign-in of its own. It gives the agent:
   or failed, so the agent's tab shows it, and how far the agent got through
   its to-do list, so Flash Console's plan chip can show it. Grok CLI tells
   when it needs your permission but not when it asks a question, and its
-  to-do list is not read yet.
+  to-do list is not read yet. Cursor's command line agent tells when it
+  starts, takes a prompt, finishes a tool and ends a turn: it has no hook
+  for a permission prompt or a question, and its to-do list is not read
+  yet. OpenCode runs no hook commands, so it has no status hooks yet.
 - **Security, SQL and architecture audits** of the repository you are in,
   run on your computer and recorded in FlashTeams. See
   [Audits](#audits).
@@ -44,7 +50,8 @@ On macOS and Linux the hooks need Perl, which comes with macOS. On Windows
 they need no Perl: they hand each hook to Flash Console's own
 `flashteams.exe`, and Claude Code and Grok CLI need Git for Windows to run
 them (see [Windows](#windows)). Without Perl on a Mac, without Flash Console, or
-with anything else missing, they quietly do nothing.
+with anything else missing, they quietly do nothing. Cursor's hooks do
+nothing on Windows yet.
 
 ## Install
 
@@ -90,6 +97,77 @@ Grok CLI also reads Claude Code's plugins. When it runs the Claude Code
 plugin's hooks, they do nothing, so the Grok CLI plugin is the one that
 reports, and nothing is sent twice.
 
+### Cursor
+
+For Cursor's command line agent, `agent`, which some installs name
+`cursor-agent`:
+
+```sh
+agent plugin marketplace add https://github.com/Flashteams-inc/flashteams-agent-plugins
+```
+
+Then start `agent`, run `/plugin`, and install `flashteams` from the
+`flashteams` marketplace for yourself (user scope), and `flashteams-mcp` if
+you want the MCP server. Start a new session afterwards. In Cursor's app,
+open Customize, choose From GitHub Repository, give the same address, and
+install the plugins there.
+
+Cursor reads this repository's own Cursor index,
+`.cursor-plugin/marketplace.json`, so it installs the plugins made for it.
+To try a checkout without a marketplace, start
+`agent --plugin-dir <checkout>/plugins/cursor/flashteams`, or copy that
+folder to `~/.cursor/plugins/local/flashteams`, where Cursor loads local
+plugins when they are allowed. Copy it: Cursor skips a link that points
+outside that folder.
+
+Cursor also brings in Claude Code's plugins and hooks (Third-Party Imports
+in its settings, on by default). When it runs the Claude Code plugin's
+hooks, they do nothing, so the Cursor plugin is the one that reports, and
+nothing is sent twice. With both plugins installed Cursor may list each
+FlashTeams skill twice, once from each; they say the same.
+
+### OpenCode
+
+OpenCode has no marketplace for skills, and finds them in its own skills
+folder, so the folder is copied there:
+
+```sh
+git clone https://github.com/Flashteams-inc/flashteams-agent-plugins
+mkdir -p ~/.config/opencode/skills
+cp -R flashteams-agent-plugins/plugins/opencode/flashteams ~/.config/opencode/skills/flashteams
+# Optional: the MCP server and its skill
+cp -R flashteams-agent-plugins/plugins/opencode/flashteams-mcp/skills/flashteams-next-task ~/.config/opencode/skills/
+opencode mcp add flashteams --global --url https://flashteams-mcp-server.nisitha.workers.dev/mcp
+```
+
+Start a new OpenCode session. Copy the `flashteams` folder whole: the
+audit skills and the `prove` skill run their helpers from `scan/` and
+`prove/`, which sit beside `skills/` inside it. This works in OpenCode 1
+and OpenCode 2, which both find a `SKILL.md` in folders nested under the
+skills folder (OpenCode 2 looks six folders deep).
+
+`opencode mcp add` with `--url` is OpenCode 2's. In OpenCode 1, add the
+server to `~/.config/opencode/opencode.json` by hand, as
+`plugins/opencode/flashteams-mcp/opencode.json` has it (OpenCode 2 reads
+this form too):
+
+```json
+{
+  "mcp": {
+    "flashteams": {
+      "type": "remote",
+      "url": "https://flashteams-mcp-server.nisitha.workers.dev/mcp"
+    }
+  }
+}
+```
+
+OpenCode also reads `~/.claude/skills` and `~/.agents/skills`. The
+FlashTeams skills are not put there, because Cursor reads those folders
+too and would then have each skill twice. A Claude Code plugin's skills
+are not in `~/.claude/skills`, so OpenCode never sees the Claude Code
+plugin.
+
 ## Sign in
 
 - **`flashteams`:** sign in to FlashTeams in Flash Console. There is
@@ -100,7 +178,10 @@ reports, and nothing is sent twice.
   then **Authenticate**, and sign in with your FlashTeams account in the
   browser. In Codex, run `codex mcp login flashteams`. In Grok CLI, run
   `/mcps`, choose `flashteams` and press `i`, or use a FlashTeams tool and
-  Grok CLI opens the browser to sign in.
+  Grok CLI opens the browser to sign in. In Cursor's command line agent,
+  run `/mcp`, choose the `flashteams` server and log in; Cursor lists a
+  plugin's server with `plugin-` and the plugin's name in front. In
+  OpenCode, run `opencode mcp auth flashteams`.
 
 ## Permission prompts
 
@@ -134,6 +215,26 @@ the skill tells the agent not to try again unless you ask.
   ]
   ```
 
+- **Cursor:** its command line agent asks before a shell command unless
+  its run mode or your allowlist lets the command run, and the plugin has
+  no hook that answers for you. To let `flashteams` commands run, add
+  `Shell(flashteams)` to `permissions.allow` in
+  `~/.cursor/cli-config.json`:
+
+  ```json
+  "permissions": {
+    "allow": ["Shell(flashteams)"],
+    "deny": []
+  }
+  ```
+
+- **OpenCode:** runs shell commands without asking unless your own rules
+  say otherwise. If they ask, allow `flashteams` commands with a rule
+  after the one that asks: in OpenCode 2,
+  `{ "action": "shell", "resource": "flashteams *", "effect": "allow" }`
+  in `permissions`; in OpenCode 1, `"flashteams *": "allow"` under
+  `permission.bash`.
+
 In a Flash Console pane, Claude Code's own questions also show as a card
 with buttons on the pane, so you can answer with a click as well as with
 the keyboard: a tool it wants to use (Allow, Deny), and an MCP server
@@ -141,6 +242,7 @@ asking to go ahead with nothing to fill in, such as the Supabase server
 before destructive SQL (Accept, Decline). Answer in the terminal leaves the
 question to Claude Code's own prompt. See [The asks](#the-asks). Grok CLI's
 questions stay in the terminal: it has no hook that waits for an answer.
+Cursor's and OpenCode's stay in the terminal too.
 
 ## Audits
 
@@ -154,8 +256,10 @@ In Claude Code they are commands:
 | `/flashteams:architecture-review` | Runs no scanners. Uses the product's FlashTeams code map when there is one (`code_map`, `query_codebase`, `read_docs`), otherwise reads the repository, and writes a report a new engineer can follow: the main parts, how data flows, where the auth boundaries are, then the risks (cycles, modules everything leans on, dead code, coupling, hard-to-reverse choices, bottlenecks). |
 
 In Codex, ask for a security audit, a SQL audit or an architecture review,
-or name the skill. In Grok CLI, ask for one, or run `/security-audit`,
-`/sql-audit` or `/architecture-review`.
+or name the skill. In Grok CLI and in Cursor, ask for one, or run
+`/security-audit`, `/sql-audit` or `/architecture-review`. In OpenCode, ask
+for one or name the skill. The other skills (`flash-design`, `visual-qa`,
+`roadmap` and `prove`) start the same way in Cursor and OpenCode.
 
 Each skill runs the plugin's helper, `scan/flashteams-scan.pl`, a Perl
 program (Perl 5.14 or later, with the modules that ship with it, git, and
@@ -428,6 +532,11 @@ that. The command then says so and exits 3.
   [Where](#where)) to `sandbox.network.allowUnixSockets` in your settings.
 - **Grok CLI:** runs without a sandbox unless started with `--sandbox`. If
   the command says a sandbox blocked it, start Grok CLI without one.
+- **Cursor:** runs shell commands in its sandbox when it can. When the
+  command says a sandbox blocked it, let Cursor run it again outside the
+  sandbox. In Cursor's Auto-review mode, a command you allowed, as under
+  [Permission prompts](#permission-prompts), runs outside it from the
+  start.
 
 Claude Code's and Codex's hooks are not affected: they run outside the
 sandbox.
@@ -470,6 +579,13 @@ do nothing.
   Bash when it finds it, as Claude Code does, and the starter then runs
   `flashteams.exe`. Without Git Bash it runs them in PowerShell, where they
   stop at once and do nothing, as Claude Code's do.
+- **Cursor**'s hooks do nothing on Windows yet. Its app runs hook commands
+  in PowerShell there, where they stop at once, as Claude Code's do
+  without Git Bash. Where Cursor runs them in a shell like Git Bash, the
+  starter runs `flashteams.exe --hook cursor-agent <hook-event>`, which
+  Flash Console's program does not take yet. The skills work as on a Mac.
+- **OpenCode** has no hooks. Its skills go in the same folder,
+  `.config\opencode\skills` under your user folder.
 - **Codex** needs version 0.131 or later, the first to read
   `commandWindows`, the command it runs in place of `command` on Windows.
   Codex runs it in PowerShell. It is one line that uses only PowerShell's
@@ -501,6 +617,8 @@ as Git Bash runs it, and in PowerShell 7 where it is installed):
 - how Git Bash reads the command line Claude Code builds for these
   commands, with their quotes inside quotes;
 - the folders each agent installs plugins into on Windows;
+- which shell Cursor's command line agent runs hook commands in on
+  Windows, and where OpenCode keeps its skills folder there;
 - how long each hook takes there: Git Bash starts several programs for each
   hook, and PowerShell takes a moment to start.
 
@@ -530,8 +648,36 @@ grok plugin marketplace update flashteams
 grok plugin update flashteams
 ```
 
+Cursor:
+
+```sh
+agent plugin marketplace list             # names the marketplace
+agent plugin marketplace update <name>
+```
+
+`update` reads the marketplace again from this repository. Then update the
+two plugins in `/plugin`.
+
+OpenCode, from the folder you cloned into:
+
+```sh
+git -C flashteams-agent-plugins pull
+rm -rf ~/.config/opencode/skills/flashteams
+cp -R flashteams-agent-plugins/plugins/opencode/flashteams ~/.config/opencode/skills/flashteams
+```
+
+and the same for `flashteams-next-task` if you copied it.
+
 Restart the agent afterwards. In Codex, check `/hooks` in case the update
 changed the hooks.
+
+**Coming from 1.13.1:** Cursor gets its own `flashteams` and
+`flashteams-mcp` plugins, and OpenCode the same skills as folders to copy
+(see [Install](#install)). When Cursor runs the Claude Code plugin's
+hooks, they now do nothing, so its status comes from its own plugin, once.
+The audit skills and the `prove` skill also say where Cursor and OpenCode
+keep their helpers. Nothing else changes for Claude Code, Codex and Grok
+CLI.
 
 **Coming from 1.9.6:** Grok CLI gets its own `flashteams` and
 `flashteams-mcp` plugins (see [Grok CLI](#grok-cli)). When Grok CLI runs the
@@ -589,9 +735,27 @@ grok plugin uninstall flashteams-mcp
 grok plugin marketplace remove https://github.com/Flashteams-inc/flashteams-agent-plugins
 ```
 
+Cursor: uninstall `flashteams` and `flashteams-mcp` in `/plugin`, then
+
+```sh
+agent plugin marketplace remove <name>
+```
+
+with the marketplace's name as `agent plugin marketplace list` gives it.
+
+OpenCode:
+
+```sh
+rm -rf ~/.config/opencode/skills/flashteams ~/.config/opencode/skills/flashteams-next-task
+```
+
+and take the `flashteams` server out of your OpenCode config.
+
 To also sign the MCP server out of FlashTeams: in Claude Code, `/mcp`,
 choose `flashteams`, then **Clear authentication**; in Codex,
-`codex mcp logout flashteams`.
+`codex mcp logout flashteams`; in Cursor's command line agent, `/mcp`,
+choose the server, then log out; in OpenCode,
+`opencode mcp logout flashteams`.
 
 ## Privacy
 
@@ -721,13 +885,24 @@ Grok CLI uses `${GROK_PLUGIN_ROOT}`, and its commands start with
 `$(exit 0); ` as Claude Code's do. Every one of them discards stdout:
 Grok CLI reads nothing these hooks could print.
 
-`$(exit 0); ` in front of Claude Code's and Grok CLI's commands is for
-Windows. In `sh`, `bash` and `zsh` it does nothing. Either agent on a
-Windows PC without Git Bash runs its hook commands in PowerShell, which has
-no `sh`, so each would fail with an error on every event; in PowerShell
+Cursor uses `${CURSOR_PLUGIN_ROOT}`, which it sets for a plugin's hooks,
+and its commands start with `$(exit 0); ` too. Its `hooks.json` is in
+Cursor's own form: `"version": 1`, then under each of Cursor's own event
+names a list of handlers, each a `command` and a `timeout`, with no matcher
+groups. The agent the commands name is `cursor-agent`, the program name
+Flash Console knows Cursor's command line agent by. Every one of them
+discards stdout, and none is a hook Cursor waits on to decide whether an
+action goes ahead (`preToolUse`, `beforeShellExecution` and the like),
+since Cursor reads what such a hook prints as its decision.
+
+`$(exit 0); ` in front of Claude Code's, Grok CLI's and Cursor's commands
+is for Windows. In `sh`, `bash` and `zsh` it does nothing. Claude Code or
+Grok CLI on a Windows PC without Git Bash runs its hook commands in
+PowerShell, as Cursor's app does on any Windows PC. PowerShell has no
+`sh`, so each would fail with an error on every event; in PowerShell
 `$(exit 0)` ends the run there, with exit 0, so the hooks quietly do nothing
-instead. Neither has a field for a separate Windows command, so one command
-has to serve both.
+instead. None of the three has a field for a separate Windows command, so
+one command has to serve both.
 
 ### Fields
 
@@ -736,13 +911,13 @@ Only `event` is required. Fields with nothing to say are left out.
 | Field | Meaning |
 | :- | :- |
 | `v` | Protocol version, `1`. Receivers drop versions they do not speak. |
-| `agent` | `claude`, `codex` or `grok`. |
+| `agent` | `claude`, `codex`, `grok` or `cursor-agent`. |
 | `event` | What happened; see the next table. Receivers ignore events they do not know. |
 | `session_id` | The agent's id for its conversation. |
 | `cwd` | The agent's working folder. |
-| `pane` | The Flash Console pane, from `FLASH_CONSOLE_PANE`. Claude Code and Grok CLI only. |
+| `pane` | The Flash Console pane, from `FLASH_CONSOLE_PANE`. Claude Code, Grok CLI and Cursor only. |
 | `project` | The name of the folder holding the git repository around `cwd`, or of `cwd` itself. |
-| `source` | Why the session started, on `session_start` only: the agent's own word, passed on as given. Both agents document `startup`, `resume`, `clear` and `compact`; Claude Code also sends `fork`. |
+| `source` | Why the session started, on `session_start` only: the agent's own word, passed on as given. Both agents document `startup`, `resume`, `clear` and `compact`; Claude Code also sends `fork`. Cursor gives none. |
 | `query` | Excerpt of the prompt. |
 | `response` | Excerpt of the agent's reply. |
 | `summary` | Excerpt of what the agent asks for or about. |
@@ -786,21 +961,34 @@ event then carries the plan in place of the `tool_input` excerpt:
 
 ### Events
 
-| Event | Claude Code hook | Codex hook | Grok CLI hook |
-| :- | :- | :- | :- |
-| `session_start` | `SessionStart`, with `source` | `SessionStart`, with `source` | `SessionStart`, with `source` |
-| `prompt_submit` | `UserPromptSubmit` | `UserPromptSubmit` | `UserPromptSubmit` |
-| `subagent_start` | `SubagentStart`, naming the worker | | |
-| `subagent_stop` | `SubagentStop`, naming the worker | | |
-| `tool_complete` | `PostToolUse`, `PostToolUseFailure` | `PostToolUse` | `PostToolUse`, `PostToolUseFailure` |
-| `permission_request` | `PermissionRequest`; `Notification` of type `permission_prompt` | `PermissionRequest` | `Notification` of type `permission_prompt` |
-| `question_asked` | `PreToolUse` and `PermissionRequest` for `AskUserQuestion`; `Notification` of type `elicitation_dialog` or `elicitation_url_dialog` | `PreToolUse` for `request_user_input` | |
-| `stop` | `Stop`, also when `stop_hook_active` is true | `Stop`; `Interrupt`, with `interrupted: true` | `Stop` with reason `end_turn`, or none (not the `Stop` it fires as the session closes); `StopCancelled`, with `interrupted: true` |
-| `stop_failure` | `StopFailure`, with `error_type` and `error_message` | | `StopFailure`, with `error_type` and `error_message` from the last message or `errorDetails`; `StopCancelled` for `max_turns` or `no_progress`, with that as `error_type` |
-| `idle_prompt` | `Notification` of type `idle_prompt` | | `Notification` of type `idle_prompt` |
+| Event | Claude Code hook | Codex hook | Grok CLI hook | Cursor hook |
+| :- | :- | :- | :- | :- |
+| `session_start` | `SessionStart`, with `source` | `SessionStart`, with `source` | `SessionStart`, with `source` | `sessionStart` |
+| `prompt_submit` | `UserPromptSubmit` | `UserPromptSubmit` | `UserPromptSubmit` | `beforeSubmitPrompt` |
+| `subagent_start` | `SubagentStart`, naming the worker | | | |
+| `subagent_stop` | `SubagentStop`, naming the worker | | | |
+| `tool_complete` | `PostToolUse`, `PostToolUseFailure` | `PostToolUse` | `PostToolUse`, `PostToolUseFailure` | `postToolUse`, `postToolUseFailure` |
+| `permission_request` | `PermissionRequest`; `Notification` of type `permission_prompt` | `PermissionRequest` | `Notification` of type `permission_prompt` | |
+| `question_asked` | `PreToolUse` and `PermissionRequest` for `AskUserQuestion`; `Notification` of type `elicitation_dialog` or `elicitation_url_dialog` | `PreToolUse` for `request_user_input` | | |
+| `stop` | `Stop`, also when `stop_hook_active` is true | `Stop`; `Interrupt`, with `interrupted: true` | `Stop` with reason `end_turn`, or none (not the `Stop` it fires as the session closes); `StopCancelled`, with `interrupted: true` | `stop` with status `completed`, or none; with status `aborted`, with `interrupted: true` |
+| `stop_failure` | `StopFailure`, with `error_type` and `error_message` | | `StopFailure`, with `error_type` and `error_message` from the last message or `errorDetails`; `StopCancelled` for `max_turns` or `no_progress`, with that as `error_type` | `stop` with status `error`, with `error` as `error_type` |
+| `idle_prompt` | `Notification` of type `idle_prompt` | | `Notification` of type `idle_prompt` | |
 
 Grok CLI writes most fields twice, in its own camelCase and as Claude Code
 names them; the hook reads either.
+
+Cursor names its conversation `conversation_id` in every hook, which goes
+as `session_id` (a hook with only a `session_id` sends that). It gives a
+working folder only for a tool, so other events carry the first folder of
+`workspace_roots` as `cwd`, else the folder in `CURSOR_PROJECT_DIR`. Its
+stop gives no last message, so a Cursor `stop` has no `response`. The
+email address and model in Cursor's input are never sent.
+
+Cursor reads Claude Code's hooks too. A hook started for `claude` sends
+nothing when its input holds Cursor's `cursor_version`, which only Cursor
+writes, or when its environment has `CURSOR_PLUGIN_ROOT`, which Cursor sets
+for a plugin's hooks: Cursor's own plugin reports for it. Grok CLI running
+the Claude Code plugin is told apart by `GROK_HOOK_EVENT` in the same way.
 
 ### The briefing
 
@@ -816,7 +1004,7 @@ again and writes one request line:
 | `v` | Protocol version, `1`. |
 | `op` | `briefing`. |
 | `id` | 32 random hex digits, new for each request. |
-| `agent` | `claude` or `codex`. Grok CLI is not briefed: it reads nothing a session start's hook prints. |
+| `agent` | `claude` or `codex`. Grok CLI is not briefed: it reads nothing a session start's hook prints. Cursor is not briefed yet: its session start takes context in a field of its own, which the hook does not write. |
 | `cwd` | The agent's working folder, or the hook's own when the agent gave none. |
 | `pane` | `FLASH_CONSOLE_PANE` for Claude Code; always empty for Codex, for the reason under [The environment Flash Console sets](#the-environment-flash-console-sets). |
 | `source` | Why the session started, as on `session_start`; left out when the agent gave none. |
@@ -1052,7 +1240,10 @@ secret), and `FLASH_CONSOLE_BIN`, the folder that holds the `flashteams`
 command, which Flash Console also adds to the end of `PATH`.
 
 Claude Code and Grok CLI run their hooks inside their own process in the
-tab, so their events carry `pane`. Codex runs hooks in a shared background server whose
+tab, so their events carry `pane`. A Cursor event carries `pane` when its
+hook's environment has the variable, as it should for the command line
+agent started in a pane (not yet tried), and none from Cursor's app, which
+is not started in one. Codex runs hooks in a shared background server whose
 environment belongs to whichever terminal started it, so Codex events never
 carry `pane`, even when the variable is visible. Flash Console matches a
 Codex event to its pane by session, working folder and timing, and drops it
@@ -1143,6 +1334,20 @@ plugins/grok/flashteams/            the Grok CLI plugin
 plugins/grok/flashteams-mcp/        the optional Grok CLI MCP plugin
   .grok-plugin/plugin.json
   .mcp.json and skills/             as above
+.cursor-plugin/marketplace.json     Cursor marketplace
+plugins/cursor/flashteams/          the Cursor plugin
+  .cursor-plugin/plugin.json
+  hooks/hooks.json                  Cursor's own events, in Cursor's own form
+  hooks/, scan/, prove/ and skills/ as above, without allowed-tools
+plugins/cursor/flashteams-mcp/      the optional Cursor MCP plugin
+  .cursor-plugin/plugin.json
+  mcp.json                          the FlashTeams MCP server, where Cursor looks for it
+  skills/                           as above
+plugins/opencode/flashteams/        for OpenCode's skills folder, copied whole
+  scan/, prove/ and skills/         as above, without allowed-tools; no hooks, no manifest
+plugins/opencode/flashteams-mcp/    the optional OpenCode MCP server and skill
+  opencode.json                     the FlashTeams MCP server, as an entry for OpenCode's config
+  skills/                           as above
 shared/                             the hook program, shim, scan helper and skills, edited here
 script/check                        every check, as CI runs it
 script/sync                         copies shared/ into the plugins
@@ -1156,6 +1361,22 @@ a Claude Code plugin's `.claude-plugin/plugin.json` if it had nothing of its
 own, so the Grok CLI plugins have `.grok-plugin/plugin.json`, which it reads
 first, and its marketplace index, `.grok-plugin/marketplace.json`, which it
 reads before Claude Code's.
+
+The Cursor plugins have `.cursor-plugin/plugin.json` and no `plugin.json`
+at their root. Cursor takes a root `plugin.json` for a plugin of the open
+Agent Plugins format, which carries skills and MCP servers but no hooks.
+Their manifests and the index use only the fields Cursor's plugin
+reference lists, and the MCP server is in `mcp.json`, with no dot, the
+only name Cursor looks for.
+
+OpenCode has plugins too, but they are programs written for its own
+plugin interface, which is different in OpenCode 1 and OpenCode 2, and it
+runs no hook commands. So this repository gives it no plugin and no
+status hooks: `plugins/opencode/flashteams` is a folder of skills with
+their helpers, laid out so that it works copied whole into OpenCode's
+skills folder, where each skill still finds `scan/` and `prove/` two
+folders above its own. OpenCode names a skill by its folder, and Cursor
+expects the same, so every skill's folder has the skill's name.
 
 Claude Code's copy of the `flashteams` skill adds one line to the
 frontmatter, `allowed-tools: Bash(flashteams:*)`, which lets every
@@ -1184,17 +1405,22 @@ one appears.
 2. Run `script/check`. It compiles the Perl, runs ShellCheck on the shell
    scripts, runs Claude Code's plugin validator when `claude` is installed
    and Grok CLI's when `grok` is, and runs the tests. GitHub Actions runs the same script on macOS and
-   Ubuntu for every push and pull request.
-3. For a release, raise `version` in all six plugin manifests
+   Ubuntu for every push and pull request. Cursor and OpenCode have no
+   validator to run, and neither is tried live: their files are checked
+   against what their documentation says.
+3. For a release, raise `version` in all eight plugin manifests
    (`plugins/claude/flashteams/.claude-plugin/plugin.json`,
    `plugins/claude/flashteams-mcp/.claude-plugin/plugin.json`,
    `plugins/codex/flashteams/.codex-plugin/plugin.json`,
    `plugins/codex/flashteams-mcp/.codex-plugin/plugin.json`,
    `plugins/grok/flashteams/.grok-plugin/plugin.json`,
-   `plugins/grok/flashteams-mcp/.grok-plugin/plugin.json`) and `$VERSION`
+   `plugins/grok/flashteams-mcp/.grok-plugin/plugin.json`,
+   `plugins/cursor/flashteams/.cursor-plugin/plugin.json`,
+   `plugins/cursor/flashteams-mcp/.cursor-plugin/plugin.json`) and `$VERSION`
    in `shared/hooks/flashteams-hook.pl` and `shared/scan/flashteams-scan.pl`
    together (the tests check they match). People only receive an update
-   when the version changes.
+   when the version changes. OpenCode's folders have no manifest: a person
+   copies them again.
 
 The tests run the hook exactly as each agent does, with the command from its
 `hooks.json`, for every event of both agents, against a throwaway socket.
@@ -1267,6 +1493,13 @@ marketplaces, all four plugins and the skills, including Claude Code's
 `allowed-tools`, the permission check in Claude Code's `hooks.json`, that
 Codex has none, each agent's Windows commands, and that the audit skills
 and the scan helper are the same in both agents' `flashteams` plugins.
+For Cursor it checks the index, the two manifests and `hooks.json` against
+the fields and events Cursor's documentation lists, and that no hook is
+one Cursor waits on for a decision. For OpenCode it checks that the folder
+holds the skills and helpers and nothing OpenCode would misread, each
+skill in a folder of its own name, and the MCP server entry.
+`test/hook.t` runs Cursor's hooks with inputs shaped as Cursor documents
+them, and Claude Code's hooks as Cursor would run them, which send nothing.
 
 `test/scan.t` runs the audits' scan helper without the network, against
 stand-ins for gitleaks, opengrep, semgrep, Trivy, curl and the `flashteams`

@@ -46,6 +46,12 @@ Every step runs `flashteams-scan.pl`, which comes with this plugin, in the
   If it does not, the helper is the one
   `find "${GROK_HOME:-$HOME/.grok}/installed-plugins" -name flashteams-scan.pl`
   prints.
+- Cursor: the same, from the path of this `SKILL.md`. If you do not have
+  it, the helper is the one
+  `find "$HOME/.cursor/plugins" -name flashteams-scan.pl` prints.
+- OpenCode shows this skill's base directory when it loads the skill, as
+  Claude Code does. If it does not, the helper is the one
+  `find "$HOME/.config/opencode/skills" -name flashteams-scan.pl` prints.
 
 Below, `HELPER` stands for that full path. Write it out in double quotes in
 every command, as `perl "HELPER" ...`, since shell variables do not last

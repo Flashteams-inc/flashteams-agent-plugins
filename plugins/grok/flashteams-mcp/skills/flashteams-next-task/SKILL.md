@@ -7,7 +7,9 @@ description: Pick up your next FlashTeams task and work it through to a plain-la
 
 This uses the tools of the `flashteams` MCP server. If they say you are not
 signed in, ask the person to sign in (Claude Code: `/mcp`, choose
-flashteams, then Authenticate; Codex: `codex mcp login flashteams`) and stop.
+flashteams, then Authenticate; Codex: `codex mcp login flashteams`; Cursor:
+`/mcp`, choose flashteams, then log in; OpenCode:
+`opencode mcp auth flashteams`) and stop.
 
 1. **Find the task.** Call `find_tasks`; it lists the tasks assigned to you.
    If the person named a task, use that one. Otherwise prefer work you

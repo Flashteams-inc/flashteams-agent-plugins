@@ -1,6 +1,6 @@
 #!/usr/bin/perl
 # Runs the hook the way each agent runs it, with the command from its hooks
-# configuration, for every event both agents send, against a throwaway
+# configuration, for every event the agents send, against a throwaway
 # socket that stands in for Flash Console, and checks what arrives: the JSON
 # line, the caps, the cleaning, the flags, and that the hook stays silent and
 # quick when Flash Console is not there, when the plugin folder has gone, and
@@ -36,6 +36,8 @@ my %PLUGIN = (
     claude => "$ROOT/plugins/claude/flashteams",
     codex  => "$ROOT/plugins/codex/flashteams",
     grok   => "$ROOT/plugins/grok/flashteams",
+    # Cursor's command line agent, under the name its hooks give the starter.
+    'cursor-agent' => "$ROOT/plugins/cursor/flashteams",
 );
 my $HOOK_PL = "$ROOT/shared/hooks/flashteams-hook.pl";
 
@@ -66,7 +68,8 @@ my $UNSAFE = qr/[\x00-\x1f\x7f-\x9f\x{061C}\x{200B}-\x{200F}\x{2028}-\x{202E}\x{
 # the variable that holds the plugin's folder in that command. A command is
 # known by the last word it hands the starter: the hook's own name, or for
 # Claude Code's permission check on Bash commands, flashteams-permission.
-my %ROOT_VARIABLE = (claude => 'CLAUDE_PLUGIN_ROOT', codex => 'PLUGIN_ROOT', grok => 'GROK_PLUGIN_ROOT');
+my %ROOT_VARIABLE = (claude => 'CLAUDE_PLUGIN_ROOT', codex => 'PLUGIN_ROOT', grok => 'GROK_PLUGIN_ROOT',
+    'cursor-agent' => 'CURSOR_PLUGIN_ROOT');
 my $PERMISSION = 'flashteams-permission';
 # What Claude Code's commands start with, so that PowerShell, which runs
 # them on a Windows PC without Git Bash, stops there; in sh it does nothing.
@@ -76,7 +79,8 @@ for my $agent (sort keys %PLUGIN) {
     open(my $fh, '<', "$PLUGIN{$agent}/hooks/hooks.json") or die $!;
     my $config = do { local $/; decode_json(<$fh>) };
     for my $hook (keys %{ $config->{hooks} }) {
-        for my $handler (map { @{ $_->{hooks} } } @{ $config->{hooks}{$hook} }) {
+        # Cursor lists an event's handlers with no matcher groups around them.
+        for my $handler (map { $_->{hooks} ? @{ $_->{hooks} } : $_ } @{ $config->{hooks}{$hook} }) {
             my ($name) = $handler->{command} =~ / (\S+)\z/;
             $COMMAND{$agent}{$name} = $handler->{command};
         }
@@ -116,7 +120,7 @@ sub listen_on {
 # were registered.
 sub agent_command {
     my ($agent, $hook, $root) = @_;
-    my $command = $COMMAND{$agent}{$hook} // ($COMMAND{$agent}{Stop} =~ s/ Stop\z/ $hook/r);
+    my $command = $COMMAND{$agent}{$hook} // (($COMMAND{$agent}{Stop} // $COMMAND{$agent}{stop}) =~ s/ [Ss]top\z/ $hook/r);
     return (['sh', '-c', $command], { $ROOT_VARIABLE{$agent} => $root // $PLUGIN{$agent} });
 }
 
@@ -825,6 +829,193 @@ for my $case (@grok_cases) {
         answer => answers(0));
     is($perl->{stdout}, '', 'grok session start, Perl on its own: nothing on stdout');
     is_deeply($perl->{requests}, [], 'grok session start, Perl on its own: no briefing request');
+}
+
+# ---------------------------------------------------------------------------
+# Cursor's command line agent
+#
+# Cursor names its hooks and its fields in its own words. Every hook's
+# input names the conversation, the workspace's folders and Cursor's
+# version; only a tool's names the folder it ran in.
+
+my %CURSOR_INPUT = (
+    conversation_id => 'cur-7',
+    generation_id   => 'gen-1',
+    model           => 'composer-2.5',
+    cursor_version  => '2026.11.19',
+    workspace_roots => [$PROJECT],
+    user_email      => 'someone@example.com',
+    transcript_path => undef,
+);
+my %CURSOR_ENV = (CURSOR_PROJECT_DIR => $PROJECT, CURSOR_VERSION => '2026.11.19');
+
+sub cursor {
+    my ($hook, $fields, %opt) = @_;
+    my %input = (%CURSOR_INPUT, hook_event_name => $hook, %{ $fields || {} });
+    delete $input{$_} for @{ $opt{without} || [] };
+    return hook_event(
+        agent => 'cursor-agent',
+        hook  => $hook,
+        input => \%input,
+        env   => { %PANE, %CURSOR_ENV, %{ $opt{env} || {} } },
+        %opt{qw(name)},
+    );
+}
+
+# What every Cursor event carries: the conversation's id, and the
+# workspace's first folder where the hook names no folder of its own.
+my %CURSOR_COMMON = (common('cursor-agent', 'cur-7'), cwd => $PROJECT, pane => 'pane-42');
+
+my @cursor_cases = (
+    [
+        'sessionStart',
+        { session_id => 'cur-7', is_background_agent => JSON::PP::false, composer_mode => 'agent' },
+        { event => 'session_start' },
+    ],
+    [
+        'beforeSubmitPrompt',
+        { prompt => "Write a function\nto parse CSV files", attachments => [] },
+        { event => 'prompt_submit', query => 'Write a function to parse CSV files' },
+    ],
+    [
+        'postToolUse',
+        {
+            tool_name   => 'Shell',
+            tool_input  => { command => 'npm test' },
+            tool_output => '{"exitCode":0,"stdout":"all passed"}',
+            tool_use_id => 'abc123',
+            cwd         => $CWD,
+            duration    => 5432,
+        },
+        { event => 'tool_complete', tool_name => 'Shell', tool_input => '{"command":"npm test"}', cwd => $CWD },
+    ],
+    [
+        'postToolUseFailure',
+        {
+            tool_name     => 'Shell',
+            tool_input    => { command => 'npm test' },
+            tool_use_id   => 'abc124',
+            cwd           => $CWD,
+            error_message => 'Command timed out after 30s',
+            failure_type  => 'timeout',
+            is_interrupt  => JSON::PP::false,
+        },
+        { event => 'tool_complete', tool_name => 'Shell', tool_input => '{"command":"npm test"}', cwd => $CWD },
+    ],
+    ['stop', { status => 'completed', loop_count => 0 }, { event => 'stop' }],
+    ['stop', { status => 'aborted',   loop_count => 0 }, { event => 'stop', interrupted => JSON::PP::true }],
+    ['stop', { status => 'error',     loop_count => 0 }, { event => 'stop_failure', error_type => 'error' }],
+    # A stop that gives no status ended a turn all the same.
+    ['stop', { loop_count => 1 }, { event => 'stop' }],
+);
+
+for my $case (@cursor_cases) {
+    my ($hook, $input, $expected) = @$case;
+    my $name = join(' ', 'cursor', $hook, grep { defined } $input->{status});
+    my $event = cursor($hook, $input, name => $name);
+    is_deeply($event, { %CURSOR_COMMON, %$expected }, "$name: event, with its pane") or diag(explain($event));
+}
+
+{
+    # The session's id comes from conversation_id, which every hook has, and
+    # from session_id when a hook has only that.
+    my $start = cursor('sessionStart', { session_id => 'ses-9' }, without => ['conversation_id'], name => 'cursor session id alone');
+    is($start->{session_id}, 'ses-9', 'cursor without a conversation id: the session id stands in');
+    my $both = cursor('sessionStart', { session_id => 'ses-9' }, name => 'cursor both ids');
+    is($both->{session_id}, 'cur-7', 'cursor with both ids: the conversation id');
+
+    # The working folder: the hook's own, else the workspace's first folder,
+    # else the project folder Cursor names in the environment, else none.
+    my $second = "$TMP/work/other";
+    make_path($second);
+    my $roots = cursor('stop', { status => 'completed', workspace_roots => [$CWD, $second] }, name => 'cursor two workspace folders');
+    is($roots->{cwd}, $CWD, 'cursor with two workspace folders: the first');
+    my $env = cursor('stop', { status => 'completed' }, without => ['workspace_roots'], name => 'cursor without workspace folders');
+    is($env->{cwd}, $PROJECT, 'cursor without workspace folders: the project folder in the environment');
+    is($env->{project}, 'my-app', 'cursor without workspace folders: its project');
+    my $none = cursor('stop', { status => 'completed' }, without => ['workspace_roots'], env => { CURSOR_PROJECT_DIR => undef },
+        name => 'cursor with no folder');
+    ok(!exists $none->{cwd} && !exists $none->{project}, 'cursor with no folder anywhere: no working folder, no project');
+    is($none->{event}, 'stop', 'cursor with no folder anywhere: still sent');
+    for my $odd ('a folder', { path => $PROJECT }, [[$PROJECT]], [7]) {
+        my $event = cursor('stop', { status => 'completed', workspace_roots => $odd }, env => { CURSOR_PROJECT_DIR => undef },
+            name => 'cursor with workspace folders that are no list of text');
+        ok(!exists $event->{cwd}, 'cursor with workspace folders that are no list of text: no working folder');
+    }
+
+    # Outside a Flash Console pane the event names none.
+    my $bare = cursor('stop', { status => 'completed' }, env => { FLASH_CONSOLE_PANE => undef }, name => 'cursor outside a pane');
+    ok(!exists $bare->{pane}, 'cursor outside a pane: no pane');
+
+    # Who is signed in to Cursor, and which model it runs, are not Flash
+    # Console's to know.
+    my $run = run_hook(agent => 'cursor-agent', hook => 'stop', input => { %CURSOR_INPUT, hook_event_name => 'stop', status => 'completed' },
+        env => { %PANE, %CURSOR_ENV, CURSOR_USER_EMAIL => 'someone@example.com' });
+    unlike($run->{data}, qr/example\.com|composer|gen-1/, 'cursor: no email, model or generation id is sent');
+
+    for my $case (
+        ['sessionEnd', { session_id => 'cur-7', reason => 'completed' }, 'sessionEnd'],
+        ['preToolUse', { tool_name => 'Shell', tool_input => { command => 'ls' } }, 'preToolUse'],
+        ['beforeShellExecution', { command => 'ls', cwd => $CWD }, 'beforeShellExecution'],
+        ['afterAgentResponse', { text => 'Done.' }, 'afterAgentResponse'],
+        ['subagentStop', { subagent_type => 'explore', status => 'completed' }, 'subagentStop'],
+        ['afterFileEdit', { file_path => "$CWD/a.rs", edits => [] }, 'afterFileEdit'],
+        ['Stop', { status => 'completed' }, "a hook under Claude Code's name"],
+    ) {
+        my ($hook, $input, $what) = @$case;
+        is(cursor($hook, $input, name => "cursor $what"), undef, "cursor $what: nothing sent");
+    }
+
+    # Cursor is not briefed: its session start's hook asks for nothing and
+    # prints nothing, even when Flash Console would answer.
+    my $start_run = run_hook(agent => 'cursor-agent', hook => 'sessionStart',
+        input => { %CURSOR_INPUT, hook_event_name => 'sessionStart', session_id => 'cur-7' },
+        env => { %PANE, %CURSOR_ENV }, answer => answers(0));
+    is(event_of($start_run, 'cursor sessionStart with Flash Console answering')->{event}, 'session_start',
+        'cursor session start: the status event is sent');
+    is_deeply($start_run->{requests}, [], 'cursor session start: no briefing request');
+    for my $word (qw(sessionStart SessionStart)) {
+        my $perl = run_hook(command => ['perl', $HOOK_PL, 'cursor-agent', $word],
+            input => { %CURSOR_INPUT, hook_event_name => 'sessionStart' }, env => { %PANE, %CURSOR_ENV }, answer => answers(0));
+        is($perl->{stdout}, '', "cursor $word, Perl on its own: nothing on stdout");
+        is_deeply($perl->{requests}, [], "cursor $word, Perl on its own: no briefing request");
+    }
+
+    # Claude Code's hooks, when Cursor runs them, neither tell nor ask:
+    # Cursor's own plugin reports for it. Cursor puts its version in every
+    # hook's input, which Claude Code never does.
+    for my $hook (qw(SessionStart UserPromptSubmit PostToolUse Stop)) {
+        my $run = run_hook(agent => 'claude', hook => $hook,
+            input => { %CURSOR_INPUT, hook_event_name => $hook, session_id => 'cur-7', cwd => $CWD, source => 'startup', prompt => 'hi',
+                tool_name => 'Shell' },
+            env => { %PANE, %CURSOR_ENV }, answer => answers(0));
+        is(event_of($run, "claude $hook run by Cursor"), undef, "claude $hook run by Cursor: nothing sent");
+        is_deeply($run->{requests}, [], "claude $hook run by Cursor: no briefing request");
+    }
+    # The same with a long input, read to its end so Cursor can finish
+    # writing it.
+    my $long = run_hook(agent => 'claude', hook => 'PostToolUse',
+        input => ordered_json(cursor_version => '2026.11.19', session_id => 'cur-7', cwd => $CWD, tool_name => 'Shell',
+            tool_output => 'x' x (3 * 1024 * 1024)),
+        env => { %PANE, %CURSOR_ENV });
+    is(event_of($long, 'claude PostToolUse with a long input, run by Cursor'), undef,
+        'claude PostToolUse with a long input, run by Cursor: nothing sent');
+
+    # A plugin's hook that Cursor runs has the plugin's folder in its
+    # environment, which settles it before the input is read.
+    my $by_folder = run_hook(agent => 'claude', hook => 'Stop', input => { %CLAUDE_INPUT, hook_event_name => 'Stop' },
+        env => { %PANE, CURSOR_PLUGIN_ROOT => $PLUGIN{claude} });
+    is(event_of($by_folder, "claude Stop with Cursor's plugin folder named"), undef,
+        "claude Stop with Cursor's plugin folder named: nothing sent");
+
+    # Claude Code itself is told as before, also when Cursor's variables are
+    # in its environment, as in a terminal Cursor opened, and when a prompt
+    # only mentions Cursor's version.
+    my $claude = claude('Stop', { last_assistant_message => 'Done.' }, env => \%CURSOR_ENV, name => 'claude Stop beside Cursor');
+    is($claude && $claude->{agent}, 'claude', "Claude Code with Cursor's variables around: still told as Claude Code");
+    my $mention = claude('UserPromptSubmit', { prompt => 'what is "cursor_version"?', cursor_version => '' },
+        name => 'claude prompt about cursor_version');
+    is($mention && $mention->{event}, 'prompt_submit', 'Claude Code with an empty cursor_version: still told');
 }
 
 # ---------------------------------------------------------------------------

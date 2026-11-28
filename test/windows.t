@@ -9,7 +9,9 @@
 #
 # Claude Code and Grok CLI run their hook commands in Git Bash, and the
 # starter hands the hook over. Codex runs commandWindows, one line of
-# PowerShell, instead.
+# PowerShell, instead. Cursor's commands are Claude Code's with its own
+# words: handed over where a shell like Git Bash runs them, and stopped at
+# once in PowerShell, which Cursor's app uses on Windows.
 #
 # These tests run each agent's commands from hooks.json as Git Bash does,
 # with OS set to Windows_NT as Windows sets it for every program, against a
@@ -21,9 +23,9 @@
 # whatever happens, without starting Perl or opening the socket. Inside WSL
 # in a Flash Console pane the hooks hand over the same way. Claude
 # Code's $(exit 0) is checked in every sh-like shell here. When pwsh is
-# installed, PowerShell parses every Windows command, Claude Code's and
-# Grok CLI's commands are run as they run them without Git Bash, and
-# Codex's Windows commands are run with no Flash Console to find.
+# installed, PowerShell parses every Windows command, Claude Code's, Grok
+# CLI's and Cursor's commands are run as PowerShell runs them, and Codex's
+# Windows commands are run with no Flash Console to find.
 #
 # What only a Windows PC can show is listed in the README under Windows.
 
@@ -48,8 +50,14 @@ my %PLUGIN = (
     claude => "$ROOT/plugins/claude/flashteams",
     codex  => "$ROOT/plugins/codex/flashteams",
     grok   => "$ROOT/plugins/grok/flashteams",
+    # Cursor's command line agent, under the name its hooks give the starter.
+    'cursor-agent' => "$ROOT/plugins/cursor/flashteams",
 );
-my %ROOT_VARIABLE = (claude => 'CLAUDE_PLUGIN_ROOT', codex => 'PLUGIN_ROOT', grok => 'GROK_PLUGIN_ROOT');
+my %ROOT_VARIABLE = (claude => 'CLAUDE_PLUGIN_ROOT', codex => 'PLUGIN_ROOT', grok => 'GROK_PLUGIN_ROOT',
+    'cursor-agent' => 'CURSOR_PLUGIN_ROOT');
+# The agents a session start briefs. Grok CLI reads nothing its hook
+# prints, and Cursor's hook is not registered to print.
+my %BRIEFED = (claude => 1, codex => 1);
 my $PERMISSION = 'flashteams-permission';
 my $POWERSHELL_EXIT = '$(exit 0); ';
 my $ALLOW = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow",'
@@ -81,7 +89,8 @@ my %HANDLER;
 for my $agent (sort keys %PLUGIN) {
     my $config = decode_json(slurp("$PLUGIN{$agent}/hooks/hooks.json"));
     for my $event (keys %{ $config->{hooks} }) {
-        for my $handler (map { @{ $_->{hooks} } } @{ $config->{hooks}{$event} }) {
+        # Cursor lists an event's handlers with no matcher groups around them.
+        for my $handler (map { $_->{hooks} ? @{ $_->{hooks} } : $_ } @{ $config->{hooks}{$event} }) {
             my ($name) = $handler->{command} =~ / (\S+)\z/;
             $HANDLER{$agent}{$name} = $handler;
         }
@@ -262,15 +271,20 @@ for my $agent (sort keys %HANDLER) {
 
 # ---------------------------------------------------------------------------
 # A session start passes on one whole briefing object and nothing else.
-# Grok CLI reads nothing a session start prints, so its passes on nothing.
+# Grok CLI reads nothing a session start prints, so its passes on nothing,
+# and neither does Cursor's, which is not briefed.
 
 {
     my $run = agent_run('grok', 'SessionStart', env => prints("$BRIEFING\n"));
     clean_run($run, 'grok session start on Windows');
     handed_over($run, 'grok session start on Windows', 'grok', 'SessionStart');
+
+    my $cursor = agent_run('cursor-agent', 'sessionStart', env => prints("$BRIEFING\n"));
+    clean_run($cursor, 'cursor session start on Windows');
+    handed_over($cursor, 'cursor session start on Windows', 'cursor-agent', 'sessionStart');
 }
 
-for my $agent (grep { $_ ne 'grok' } sort keys %HANDLER) {
+for my $agent (grep { $BRIEFED{$_} } sort keys %HANDLER) {
     my $good = agent_run($agent, 'SessionStart', env => prints("$BRIEFING\n"));
     clean_run($good, "$agent briefing on Windows", "$BRIEFING\n");
     handed_over($good, "$agent briefing on Windows", $agent, 'SessionStart');
@@ -488,7 +502,7 @@ my %WSL = (
     XDG_RUNTIME_DIR            => "$TMP/wsl-runtime",
 );
 for my $agent (sort keys %HANDLER) {
-    for my $name (grep { $HANDLER{$agent}{$_} } 'Stop', 'SessionStart', $PERMISSION) {
+    for my $name (grep { $HANDLER{$agent}{$_} } 'Stop', 'SessionStart', $PERMISSION, 'stop', 'sessionStart') {
         my $label = "$agent $name inside WSL";
         my $run = agent_run($agent, $name, env => { %WSL, FLASH_CONSOLE_BIN => $BIN, %{ prints("$BRIEFING\n") } });
         is($run->{status}, 0, "$label: exits 0");
@@ -500,8 +514,9 @@ for my $agent (sort keys %HANDLER) {
         } else {
             handed_over($run, $label, $agent, $name);
             is($run->{perl}, 0, "$label: never starts Perl");
-            # Grok CLI reads nothing a session start prints.
-            my $briefs = $name eq 'SessionStart' && $agent ne 'grok';
+            # Only the agents that are briefed keep what a session start
+            # prints.
+            my $briefs = $name eq 'SessionStart' && $BRIEFED{$agent};
             is($run->{stdout}, $briefs ? "$BRIEFING\n" : '', $briefs ? "$label: passes on the briefing" : "$label: prints nothing");
         }
         for my $bin (undef, '', 'relative/bin') {
@@ -531,6 +546,10 @@ for my $agent (sort keys %HANDLER) {
         handed_over($run, "Claude Code's command in $shell", 'claude', 'Stop');
         my $start = agent_run('claude', 'SessionStart', shell => $shell, env => prints("$BRIEFING\n"));
         clean_run($start, "Claude Code's session start in $shell", "$BRIEFING\n");
+        # Cursor's commands start the same way.
+        my $cursor = agent_run('cursor-agent', 'stop', shell => $shell);
+        clean_run($cursor, "Cursor's command in $shell");
+        handed_over($cursor, "Cursor's command in $shell", 'cursor-agent', 'stop');
     }
 }
 
@@ -596,8 +615,9 @@ SKIP: {
 
     my @claude = map { $HANDLER{claude}{$_}{command} } sort keys %{ $HANDLER{claude} };
     my @grok = map { $HANDLER{grok}{$_}{command} } sort keys %{ $HANDLER{grok} };
+    my @cursor = map { $HANDLER{'cursor-agent'}{$_}{command} } sort keys %{ $HANDLER{'cursor-agent'} };
     my @codex = map { $HANDLER{codex}{$_}{commandWindows} } sort keys %{ $HANDLER{codex} };
-    my @rewritten = map { s/\$\{(CLAUDE|GROK)_PLUGIN_ROOT\}/\${env:$1_PLUGIN_ROOT}/gr } @claude, @grok;
+    my @rewritten = map { s/\$\{(CLAUDE|GROK|CURSOR)_PLUGIN_ROOT\}/\${env:$1_PLUGIN_ROOT}/gr } @claude, @grok, @cursor;
 
     # Parsing: one pwsh, every command, each parse error named.
     my $parse = run(
@@ -611,7 +631,7 @@ SKIP: {
     is($parse->{stdout}, '', 'every Windows command parses in PowerShell') or diag($parse->{stdout});
 
     my %powershell_env = (OS => undef, PATH => "$sh_bin:$ENV{PATH}", CLAUDE_PLUGIN_ROOT => $PLUGIN{claude},
-        GROK_PLUGIN_ROOT => $PLUGIN{grok});
+        GROK_PLUGIN_ROOT => $PLUGIN{grok}, CURSOR_PLUGIN_ROOT => $PLUGIN{'cursor-agent'});
     for my $i (0 .. $#rewritten) {
         my ($agent, $name) = $rewritten[$i] =~ / (\S+) (\S+)\z/;
         my $run = run(command => [$pwsh, '-NoProfile', '-NonInteractive', '-Command', $rewritten[$i]],

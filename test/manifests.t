@@ -7,7 +7,9 @@
 # start-up briefing, the flashteams skill and, for Claude Code, the shim
 # that puts the flashteams command on the Bash tool's PATH. flashteams-mcp
 # holds only the MCP server and the skill that uses it, so a person can
-# install flashteams alone.
+# install flashteams alone. OpenCode has no plugin with a manifest: its two
+# folders hold the skills and helpers a person copies into OpenCode's
+# skills folder, and the MCP server as an entry for its config.
 
 use strict;
 use warnings;
@@ -23,6 +25,8 @@ my %PLUGINS = (
     claude => { flashteams => 'plugins/claude/flashteams', 'flashteams-mcp' => 'plugins/claude/flashteams-mcp' },
     codex  => { flashteams => 'plugins/codex/flashteams',  'flashteams-mcp' => 'plugins/codex/flashteams-mcp' },
     grok   => { flashteams => 'plugins/grok/flashteams',   'flashteams-mcp' => 'plugins/grok/flashteams-mcp' },
+    cursor => { flashteams => 'plugins/cursor/flashteams', 'flashteams-mcp' => 'plugins/cursor/flashteams-mcp' },
+    opencode => { flashteams => 'plugins/opencode/flashteams', 'flashteams-mcp' => 'plugins/opencode/flashteams-mcp' },
 );
 my $CLAUDE     = $PLUGINS{claude}{flashteams};
 my $CLAUDE_MCP = $PLUGINS{claude}{'flashteams-mcp'};
@@ -30,7 +34,11 @@ my $CODEX      = $PLUGINS{codex}{flashteams};
 my $CODEX_MCP  = $PLUGINS{codex}{'flashteams-mcp'};
 my $GROK       = $PLUGINS{grok}{flashteams};
 my $GROK_MCP   = $PLUGINS{grok}{'flashteams-mcp'};
-my $RELEASE = '1.13.1';
+my $CURSOR     = $PLUGINS{cursor}{flashteams};
+my $CURSOR_MCP = $PLUGINS{cursor}{'flashteams-mcp'};
+my $OPENCODE     = $PLUGINS{opencode}{flashteams};
+my $OPENCODE_MCP = $PLUGINS{opencode}{'flashteams-mcp'};
+my $RELEASE = '1.14.0';
 my $MCP_URL = 'https://flashteams-mcp-server.nisitha.workers.dev/mcp';
 my $MCP_SERVER = { mcpServers => { flashteams => { type => 'http', url => $MCP_URL } } };
 
@@ -246,18 +254,134 @@ is($hook_version, $RELEASE, "the hook is version $RELEASE");
         'Grok CLI flashteams-mcp bundles the flashteams MCP server, with no token or header');
 }
 
+# ---------------------------------------------------------------------------
+# Cursor marketplace and plugins.
+#
+# Cursor reads a repository's .cursor-plugin/marketplace.json, and each
+# plugin's manifest at .cursor-plugin/plugin.json. It finds the skills in
+# skills/, the hooks in hooks/hooks.json and the MCP servers in mcp.json at
+# the plugin's root, where it looks when the manifest names none. Only the
+# fields its plugin reference lists are used.
+
+{
+    my $market = json('.cursor-plugin/marketplace.json');
+    is($market->{name}, 'flashteams', 'Cursor marketplace is named flashteams');
+    ok($market->{owner} && $market->{owner}{name}, 'Cursor marketplace has an owner');
+    my %known_market = map { $_ => 1 } qw(name owner plugins metadata);
+    is(join(' ', grep { !$known_market{$_} } sort keys %$market), '', 'Cursor marketplace has only fields Cursor lists');
+    is(join(' ', grep { !/\A(?:name|email)\z/ } sort keys %{ $market->{owner} || {} }), '',
+        'Cursor marketplace owner has only a name and an email');
+    ok($market->{metadata} && $market->{metadata}{description}, 'Cursor marketplace has a description');
+    my @entries = @{ $market->{plugins} || [] };
+    is_deeply([map { $_->{name} } @entries], [qw(flashteams flashteams-mcp)],
+        'Cursor marketplace lists flashteams and flashteams-mcp');
+    for my $entry (@entries) {
+        my $name = $entry->{name};
+        is($entry->{source}, "./$PLUGINS{cursor}{$name}", "Cursor $name entry points at its own folder");
+        unlike($entry->{source}, qr{\.\.|\A/}, "Cursor $name entry is a path inside the repository");
+        ok(!exists $entry->{version}, "Cursor $name: the version lives only in plugin.json");
+        ok($entry->{description}, "Cursor $name entry has a description");
+
+        my $manifest = json("$PLUGINS{cursor}{$name}/.cursor-plugin/plugin.json");
+        is($manifest->{name},    $name,         "Cursor $name plugin.json name");
+        like($manifest->{name}, qr/\A[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\z/,
+            "Cursor $name: a name Cursor accepts, lowercase letters, digits, hyphens and periods");
+        is($manifest->{version}, $hook_version, "Cursor $name plugin version matches the hook");
+        is($manifest->{license}, 'MIT',         "Cursor $name plugin license");
+        ok($manifest->{description} && $manifest->{author} && $manifest->{author}{name},
+            "Cursor $name plugin.json has a description and an author");
+        my %known = map { $_ => 1 } qw(name description version author homepage repository license keywords logo
+                                       rules agents skills commands hooks mcpServers variables);
+        is(join(' ', grep { !$known{$_} } sort keys %$manifest), '', "Cursor $name plugin.json has only fields Cursor lists");
+        is(join(' ', grep { !/\A(?:name|email)\z/ } sort keys %{ $manifest->{author} || {} }), '',
+            "Cursor $name plugin author has only a name and an email");
+        ok(!exists $manifest->{$_}, "Cursor $name plugin.json names no $_, so the default folders hold them")
+          for qw(hooks mcpServers skills);
+    }
+
+    # Cursor puts no plugin folder on the PATH, so its plugin has no shim:
+    # Flash Console puts the flashteams command on the PATH itself.
+    is_deeply(
+        [files_in($CURSOR)],
+        [qw(.cursor-plugin/plugin.json hooks/flashteams-hook.pl hooks/flashteams-hook.sh hooks/hooks.json
+            prove/flashteams-prove.py scan/flashteams-scan.pl skills/architecture-review/SKILL.md skills/flash-design/SKILL.md skills/flashteams/SKILL.md
+            skills/prove/SKILL.md skills/roadmap/SKILL.md skills/security-audit/SKILL.md skills/sql-audit/SKILL.md skills/visual-qa/SKILL.md)],
+        'the Cursor flashteams plugin holds the hooks, the skills and the helpers'
+    );
+    # Cursor reads a plugin's MCP servers from mcp.json, with no dot, and
+    # takes a server with a url for a remote one.
+    is_deeply(
+        [files_in($CURSOR_MCP)],
+        [qw(.cursor-plugin/plugin.json mcp.json skills/flashteams-next-task/SKILL.md)],
+        'the Cursor flashteams-mcp plugin holds only the MCP server and its skill'
+    );
+    is_deeply(json("$CURSOR_MCP/mcp.json"), { mcpServers => { flashteams => { url => $MCP_URL } } },
+        'Cursor flashteams-mcp bundles the flashteams MCP server, with no token or header');
+}
+
+# ---------------------------------------------------------------------------
+# OpenCode.
+#
+# OpenCode finds skills in the folders of its skills folder, at any depth,
+# and has no plugin manifest for skills, so plugins/opencode/flashteams is
+# copied there as it is: skills/, and beside it scan/ and prove/, two
+# folders above each skill, where the skills look for their helpers. It
+# runs no hook commands, so there are none. Its MCP servers are entries in
+# its own config, so flashteams-mcp holds that entry and the skill.
+
+{
+    is_deeply(
+        [files_in($OPENCODE)],
+        [qw(prove/flashteams-prove.py scan/flashteams-scan.pl skills/architecture-review/SKILL.md skills/flash-design/SKILL.md skills/flashteams/SKILL.md
+            skills/prove/SKILL.md skills/roadmap/SKILL.md skills/security-audit/SKILL.md skills/sql-audit/SKILL.md skills/visual-qa/SKILL.md)],
+        'the OpenCode flashteams folder holds the skills and the helpers, and no hooks'
+    );
+    is_deeply(
+        [files_in($OPENCODE_MCP)],
+        [qw(opencode.json skills/flashteams-next-task/SKILL.md)],
+        'the OpenCode flashteams-mcp folder holds only the MCP server entry and its skill'
+    );
+    # The entry as OpenCode 1 writes it, which OpenCode 2 reads too: the
+    # server by its name under mcp, and remote for a server reached by URL.
+    is_deeply(json("$OPENCODE_MCP/opencode.json"),
+        { '$schema' => 'https://opencode.ai/config.json', mcp => { flashteams => { type => 'remote', url => $MCP_URL } } },
+        'OpenCode flashteams-mcp names the flashteams MCP server, with no token or header');
+
+    # No file sits where OpenCode would take it for a skill of its own, and
+    # none is hidden, which OpenCode would pass over.
+    ok(!-e "$ROOT/$OPENCODE/SKILL.md", 'the OpenCode flashteams folder is not itself a skill');
+    ok(!grep({ m{(?:\A|/)\.} } files_in($OPENCODE), files_in($OPENCODE_MCP)), 'OpenCode has no hidden file or folder');
+    # Each skill is in a folder of its own name, as OpenCode and Cursor
+    # name a skill by its folder.
+    for my $plugin ($OPENCODE, $CURSOR) {
+        for my $file (grep { m{\Askills/} } files_in($plugin)) {
+            my ($folder) = $file =~ m{\Askills/([^/]+)/SKILL\.md\z};
+            my ($named) = slurp("$plugin/$file") =~ /\A---\nname: ([^\n]+)\n/;
+            is($named, $folder, "$plugin/$file is named after its folder");
+            like($folder // '', qr/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/, "$plugin/$file: a name of lowercase letters, digits and hyphens");
+        }
+    }
+}
+
 # No agent loads another's manifest. A Codex plugin has no root plugin.json,
 # which would make Codex skip its hooks, and no mcp.json, which Codex would
 # not read from this layout. Grok CLI reads a root plugin.json first, then
 # .grok-plugin/plugin.json, then .claude-plugin/plugin.json, so its plugins
 # have only their own, and no other agent's plugin has one of Grok CLI's.
+# Cursor takes a root plugin.json for a plugin of the open format, which
+# carries no hooks, so its plugins have only .cursor-plugin/plugin.json.
+# OpenCode's folders have no manifest at all.
 for my $name (qw(flashteams flashteams-mcp)) {
     ok(!-e "$ROOT/$PLUGINS{claude}{$name}/$_", "the Claude Code $name plugin has no $_")
-      for qw(plugin.json mcp.json .codex-plugin .grok-plugin);
+      for qw(plugin.json mcp.json .codex-plugin .grok-plugin .cursor-plugin);
     ok(!-e "$ROOT/$PLUGINS{codex}{$name}/$_", "the Codex $name plugin has no $_")
-      for qw(.claude-plugin plugin.json mcp.json .grok-plugin);
+      for qw(.claude-plugin plugin.json mcp.json .grok-plugin .cursor-plugin);
     ok(!-e "$ROOT/$PLUGINS{grok}{$name}/$_", "the Grok CLI $name plugin has no $_")
-      for qw(.claude-plugin .codex-plugin plugin.json mcp.json);
+      for qw(.claude-plugin .codex-plugin plugin.json mcp.json .cursor-plugin);
+    ok(!-e "$ROOT/$PLUGINS{cursor}{$name}/$_", "the Cursor $name plugin has no $_")
+      for qw(.claude-plugin .codex-plugin .grok-plugin plugin.json .mcp.json);
+    ok(!-e "$ROOT/$PLUGINS{opencode}{$name}/$_", "the OpenCode $name folder has no $_")
+      for qw(.claude-plugin .codex-plugin .grok-plugin .cursor-plugin plugin.json .mcp.json mcp.json hooks);
 }
 
 # ---------------------------------------------------------------------------
@@ -453,6 +577,41 @@ for my $agent (sort keys %HOOKS) {
     is(scalar @grok_permission, 0, 'Grok CLI has no permission check');
 }
 
+# Cursor's hooks, in Cursor's own file format: a version, then each event's
+# handlers listed with no matcher groups around them, under Cursor's own
+# event names. Every command starts the shared hook as cursor-agent, the
+# name Flash Console knows Cursor's command line agent by, through the same
+# guard, and discards stdout: none of them has an answer for Cursor. Cursor
+# has no hook for a permission prompt or a question. The hooks that decide
+# whether an action goes ahead are left alone, since Cursor reads what such
+# a hook prints as its decision. On Windows, Cursor's app runs hook
+# commands in PowerShell, where $(exit 0) ends the run at once, as it does
+# for Claude Code without Git Bash.
+{
+    my $config = json("$CURSOR/hooks/hooks.json");
+    is_deeply([sort keys %$config], [qw(hooks version)], 'Cursor hooks.json has a version and its hooks, nothing else');
+    is($config->{version}, 1, 'Cursor hooks.json is version 1');
+    my @events = qw(beforeSubmitPrompt postToolUse postToolUseFailure sessionStart stop);
+    is_deeply([sort keys %{ $config->{hooks} || {} }], \@events, 'Cursor hooks the expected events');
+    for my $event (@events) {
+        my @handlers = @{ $config->{hooks}{$event} || [] };
+        is(scalar @handlers, 1, "Cursor $event has one handler");
+        my $handler = $handlers[0] || {};
+        is_deeply([sort keys %$handler], [qw(command timeout)], "Cursor $event has a command and a timeout, nothing else");
+        is($handler->{command}, qq{$POWERSHELL_EXIT$QUIET_GUARD "\${CURSOR_PLUGIN_ROOT}/hooks/flashteams-hook.sh" cursor-agent $event},
+            "Cursor $event starts the shared hook through the guard, with stdout discarded");
+        cmp_ok($handler->{timeout} // 99, '<=', 5, "Cursor $event has a short timeout");
+        unlike($handler->{command} // '', qr/[^\x20-\x7e]/, "Cursor $event: command is printable ASCII");
+        is(index($handler->{command} // '', $POWERSHELL_EXIT), 0, "Cursor $event starts with the PowerShell exit");
+        is(() = ($handler->{command} // '') =~ /\$\(/g, 1, "Cursor $event has no other command substitution");
+        # A plugin's stop hook runs in the workspace, not in the plugin's
+        # folder, so no command names a file by a relative path.
+        unlike($handler->{command} // '', qr{ \./| hooks/}, "Cursor $event names the starter by the plugin's folder");
+    }
+    ok(!exists $config->{hooks}{$_}, "Cursor has no $_ hook, whose answer decides whether the action goes ahead")
+      for qw(preToolUse beforeShellExecution beforeMCPExecution beforeReadFile subagentStart);
+}
+
 # ---------------------------------------------------------------------------
 # Windows, read from the files themselves.
 
@@ -506,7 +665,7 @@ for my $agent (sort keys %HOOKS) {
 # ---------------------------------------------------------------------------
 # The copies in each plugin match shared/.
 
-for my $plugin ($CLAUDE, $CODEX, $GROK) {
+for my $plugin ($CLAUDE, $CODEX, $GROK, $CURSOR) {
     for my $file (qw(hooks/flashteams-hook.pl hooks/flashteams-hook.sh)) {
         (my $shared = $file) =~ s{^}{shared/};
         is(slurp("$plugin/$file"), slurp($shared), "$plugin/$file matches $shared (run script/sync)");
@@ -514,7 +673,7 @@ for my $plugin ($CLAUDE, $CODEX, $GROK) {
 }
 is(slurp("$CLAUDE/bin/flashteams"), slurp('shared/bin/flashteams'),
     "$CLAUDE/bin/flashteams matches shared/bin/flashteams (run script/sync)");
-for my $plugin ($CLAUDE_MCP, $CODEX_MCP, $GROK_MCP) {
+for my $plugin ($CLAUDE_MCP, $CODEX_MCP, $GROK_MCP, $CURSOR_MCP, $OPENCODE_MCP) {
     my $skill = 'skills/flashteams-next-task/SKILL.md';
     is(slurp("$plugin/$skill"), slurp("shared/$skill"), "$plugin/$skill matches shared/$skill (run script/sync)");
 }
@@ -522,7 +681,7 @@ for my $plugin ($CLAUDE_MCP, $CODEX_MCP, $GROK_MCP) {
 # The audit skills and the scan helper they run: the same in every agent's
 # flashteams plugin, and in no MCP plugin.
 my @AUDITS = qw(security-audit sql-audit architecture-review);
-for my $plugin ($CLAUDE, $CODEX, $GROK) {
+for my $plugin ($CLAUDE, $CODEX, $GROK, $CURSOR, $OPENCODE) {
     for my $file ('scan/flashteams-scan.pl', map { "skills/$_/SKILL.md" } @AUDITS) {
         is(slurp("$plugin/$file"), slurp("shared/$file"), "$plugin/$file matches shared/$file (run script/sync)");
     }
@@ -532,14 +691,15 @@ ok(-x "$ROOT/shared/scan/flashteams-scan.pl", 'shared/scan/flashteams-scan.pl is
 
 # The prove skill and the helper it runs: the same in every agent's
 # flashteams plugin, and in no MCP plugin.
-for my $plugin ($CLAUDE, $CODEX, $GROK) {
+for my $plugin ($CLAUDE, $CODEX, $GROK, $CURSOR, $OPENCODE) {
     for my $file ('prove/flashteams-prove.py', 'skills/prove/SKILL.md') {
         is(slurp("$plugin/$file"), slurp("shared/$file"), "$plugin/$file matches shared/$file (run script/sync)");
     }
     ok(-x "$ROOT/$plugin/prove/flashteams-prove.py", "$plugin: the prove helper is executable");
 }
 ok(-x "$ROOT/shared/prove/flashteams-prove.py", 'shared/prove/flashteams-prove.py is executable');
-ok(!-e "$ROOT/$_/skills/prove" && !-e "$ROOT/$_/prove", "$_ has no prove skill") for $CLAUDE_MCP, $CODEX_MCP, $GROK_MCP;
+ok(!-e "$ROOT/$_/skills/prove" && !-e "$ROOT/$_/prove", "$_ has no prove skill")
+  for $CLAUDE_MCP, $CODEX_MCP, $GROK_MCP, $CURSOR_MCP, $OPENCODE_MCP;
 {
     my $skill = slurp('shared/skills/prove/SKILL.md');
     my ($frontmatter) = $skill =~ /\A---\n(.*?\n)---\n/s;
@@ -551,6 +711,11 @@ ok(!-e "$ROOT/$_/skills/prove" && !-e "$ROOT/$_/prove", "$_ has no prove skill")
     like($skill, qr{\.\./\.\./prove/flashteams-prove\.py}, 'prove: the helper is two folders above the skill');
     like($skill, qr/base directory/, "prove: Claude Code's base directory gives the helper's path");
     like($skill, qr/path of this `SKILL\.md`/, "prove: Codex's skill path gives the helper's path");
+    like($skill, qr/Cursor: the same, from the path of this `SKILL\.md`/, "prove: Cursor's skill path gives the helper's path");
+    like($skill, qr/OpenCode shows this skill's base directory/, "prove: OpenCode's base directory gives the helper's path");
+    like($skill, qr{find "\$HOME/\.cursor/plugins" -name flashteams-prove\.py}, 'prove: else the helper is found in Cursor\'s plugins');
+    like($skill, qr{find "\$HOME/\.config/opencode/skills" -name flashteams-prove\.py},
+        'prove: else the helper is found in OpenCode\'s skills folder');
     like($skill, qr/python3 "HELPER" \Q$_\E/, "prove: the skill runs the helper's $_") for qw(doctor setup query check model examples steps send folder stale);
     like($skill, qr/\Q$_\E/, "prove: $_, through the command or MCP") for qw(list_code_rules record_code_rule record_rule_results);
     like($skill, qr/wait for a yes/, 'prove installs only when the person agrees');
@@ -577,7 +742,7 @@ ok(!-e "$ROOT/$_/skills/prove" && !-e "$ROOT/$_/prove", "$_ has no prove skill")
     like($helper, qr{https://github\.com/leanprover/lean4/releases/download/v[\d.]+/}, "the prove helper takes Lean from Lean's own release page");
     unlike($helper, qr/verify\s*=\s*False|_create_unverified_context|--insecure/, 'the prove helper never turns certificate checks off');
 }
-for my $plugin ($CLAUDE_MCP, $CODEX_MCP, $GROK_MCP) {
+for my $plugin ($CLAUDE_MCP, $CODEX_MCP, $GROK_MCP, $CURSOR_MCP, $OPENCODE_MCP) {
     ok(!-e "$ROOT/$plugin/scan", "$plugin has no scan helper");
     ok(!-e "$ROOT/$plugin/skills/$_", "$plugin has no $_ skill") for @AUDITS;
 }
@@ -596,7 +761,9 @@ like(slurp('shared/scan/flashteams-scan.pl'), qr{\A#!/usr/bin/perl\n}, 'the scan
     my $shared = slurp("shared/$skill");
     is(slurp("$CODEX/$skill"), $shared, "$CODEX/$skill matches shared/$skill (run script/sync)");
     is(slurp("$GROK/$skill"), $shared, "$GROK/$skill matches shared/$skill (run script/sync)");
-    unlike($shared, qr/allowed-tools/, 'the Codex and Grok CLI skill has no Claude Code field');
+    is(slurp("$CURSOR/$skill"), $shared, "$CURSOR/$skill matches shared/$skill (run script/sync)");
+    is(slurp("$OPENCODE/$skill"), $shared, "$OPENCODE/$skill matches shared/$skill (run script/sync)");
+    unlike($shared, qr/allowed-tools/, 'the skill every other agent gets has no Claude Code field');
 
     my $copy = slurp("$CLAUDE/$skill");
     my ($line) = $copy =~ /\A---\n(?:[^\n]+\n)*?allowed-tools: ([^\n]*)\n(?:[^\n]+\n)*?---\n/;
@@ -711,6 +878,11 @@ for my $name (qw(security-audit sql-audit architecture-review)) {
     like($skill, qr{\.\./\.\./scan/flashteams-scan\.pl}, "$name: the helper is two folders above the skill");
     like($skill, qr/base directory/, "$name: Claude Code's base directory gives the helper's path");
     like($skill, qr/path of this `SKILL\.md`/, "$name: Codex's skill path gives the helper's path");
+    like($skill, qr/Cursor: the same, from the path of this `SKILL\.md`/, "$name: Cursor's skill path gives the helper's path");
+    like($skill, qr/OpenCode shows this skill's base directory/, "$name: OpenCode's base directory gives the helper's path");
+    like($skill, qr{find "\$HOME/\.cursor/plugins" -name flashteams-scan\.pl}, "$name: else the helper is found in Cursor's plugins");
+    like($skill, qr{find "\$HOME/\.config/opencode/skills" -name flashteams-scan\.pl},
+        "$name: else the helper is found in OpenCode's skills folder");
     like($skill, qr/perl "HELPER" payload --out/, "$name: the skill builds the payload");
     like($skill, qr/perl "HELPER" send --out/, "$name: the skill records the scan with send");
     like($skill, qr/record_code_scan/, "$name: record_code_scan, through the command or MCP");
@@ -876,6 +1048,54 @@ for my $name (qw(security-audit sql-audit architecture-review)) {
 
     like(slurp("shared/$design"), qr/`roadmap_tag` \(`kind` `design`\)/,
         'flash-design: a space made for a roadmap feature is tagged to it');
+}
+
+# Each skill that runs a helper finds it two folders above its own, in
+# every agent's folder as it is installed: a plugin folder for most, and
+# for OpenCode the folder copied whole into its skills folder.
+for my $plugin ($CLAUDE, $CODEX, $GROK, $CURSOR, $OPENCODE) {
+    for my $name (@AUDITS) {
+        ok(-f "$ROOT/$plugin/skills/$name/../../scan/flashteams-scan.pl", "$plugin: $name finds the scan helper two folders up");
+    }
+    ok(-f "$ROOT/$plugin/skills/prove/../../prove/flashteams-prove.py", "$plugin: prove finds its helper two folders up");
+}
+
+# Cursor and OpenCode get every skill of the flashteams plugin as shared/
+# has it, the ones with no helper too, and none of them in the MCP folders.
+for my $plugin ($CURSOR, $OPENCODE) {
+    for my $name (qw(flash-design roadmap visual-qa)) {
+        my $file = "skills/$name/SKILL.md";
+        is(slurp("$plugin/$file"), slurp("shared/$file"), "$plugin/$file matches shared/$file (run script/sync)");
+    }
+}
+for my $plugin ($CURSOR_MCP, $OPENCODE_MCP) {
+    ok(!-e "$ROOT/$plugin/skills/$_", "$plugin has no $_ skill") for qw(flashteams flash-design roadmap visual-qa);
+}
+
+# The README installs both as the files are laid out: Cursor from this
+# repository's address, OpenCode's folder copied whole so its helpers stay
+# two folders above each skill, and the MCP server as the entry file has it.
+{
+    my $readme = slurp('README.md');
+    like($readme, qr{^agent plugin marketplace add https://github\.com/Flashteams-inc/flashteams-agent-plugins$}m,
+        'the README adds this repository as a Cursor marketplace');
+    like($readme, qr{^cp -R flashteams-agent-plugins/\Q$OPENCODE\E ~/\.config/opencode/skills/flashteams$}m,
+        'the README copies the OpenCode folder whole into the skills folder');
+    like($readme, qr{^cp -R flashteams-agent-plugins/\Q$OPENCODE_MCP\E/skills/flashteams-next-task ~/\.config/opencode/skills/$}m,
+        'the README copies the OpenCode next task skill');
+    like($readme, qr/^opencode mcp add flashteams --global --url \Q$MCP_URL\E$/m,
+        'the README adds the MCP server to OpenCode by its address');
+    like($readme, qr/"mcp": \{\n\s+"flashteams": \{\n\s+"type": "remote",\n\s+"url": "\Q$MCP_URL\E"\n/,
+        'the README shows the OpenCode MCP entry as the file has it');
+    like($readme, qr/"allow": \["Shell\(flashteams\)"\]/, 'the README shows the Cursor rule that allows the flashteams command');
+}
+
+# The next task skill says how to sign in to the MCP server in each agent
+# that has the server.
+{
+    my $skill = slurp('shared/skills/flashteams-next-task/SKILL.md');
+    like($skill, qr/Cursor:\s+`\/mcp`, choose flashteams, then log in/, 'the next task skill says how to sign in from Cursor');
+    like($skill, qr/OpenCode:\s+`opencode mcp auth flashteams`/, 'the next task skill says how to sign in from OpenCode');
 }
 
 # ---------------------------------------------------------------------------
