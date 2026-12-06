@@ -1,6 +1,6 @@
 {
   "name": "flashteams-mcp",
-  "version": "1.14.0",
+  "version": "1.15.0",
   "description": "Connects Cursor to the FlashTeams MCP server with your own FlashTeams sign-in, and adds a skill for working your next task. Optional: the flashteams plugin already gives Cursor the flashteams command inside Flash Console.",
   "author": {
     "name": "FlashTeams"

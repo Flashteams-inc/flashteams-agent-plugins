@@ -21,6 +21,13 @@
 # Console answers in time, prints the briefing for the agent to read.
 # Nothing is sent anywhere else.
 #
+# Other agents install Claude Code's plugin too (Copilot, Droid,
+# Antigravity, Qwen Code, Devin), and run its hooks, which name claude. The
+# hook looks for the program that started it among its parent processes,
+# and reports such an agent's events under that program's name, which is
+# how Flash Console knows the agent, so they are never taken for Claude
+# Code's.
+#
 # One more mode, for Claude Code only, is not an agent event:
 #
 #   perl flashteams-hook.pl claude flashteams-permission
@@ -63,7 +70,7 @@ use JSON::PP ();
 use Socket qw(SOCK_STREAM);
 use Time::HiRes ();
 
-our $VERSION = '1.14.0';
+our $VERSION = '1.15.0';
 
 use constant {
     PROTOCOL_VERSION => 1,
@@ -163,6 +170,9 @@ sub run {
     # for Cursor, which names the plugin's folder for a plugin's hook.
     return if $agent eq 'claude' && length(($ENV{GROK_HOOK_EVENT} // '') . ($ENV{CURSOR_PLUGIN_ROOT} // ''));
 
+    # Another agent running Claude Code's plugin, under its own name.
+    my $as = $agent eq 'claude' ? real_agent() : $agent;
+
     my $socket = socket_path();
     return unless defined $socket && socket_is_ours($socket);
 
@@ -186,7 +196,7 @@ sub run {
       : $agent eq 'grok'   ? grok_event($hook, $in)
       :                      cursor_event($hook, $in);
     if ($event) {
-        my $line = build_line($agent, $event, $in);
+        my $line = build_line($as, $event, $in);
         send_line($socket, $line) if defined $line;
     }
 
@@ -195,11 +205,38 @@ sub run {
     # briefed: Grok CLI ignores what a session start's hook prints, and
     # Cursor takes a briefing in another form, which is not written yet.
     my $briefing;
-    $briefing = ask_briefing($socket, $agent, $in)
+    # Another agent running Claude Code's plugin is briefed as Claude Code
+    # is, in the answer Claude Code's hooks give, under its own name.
+    $briefing = ask_briefing($socket, $as, $in)
       if $ANSWER && $hook eq 'SessionStart' && ($agent eq 'claude' || $agent eq 'codex');
 
     drain_input() unless $at_end;
     return $briefing;
+}
+
+# The agent among this hook's parent processes: the nearest whose program,
+# or the script a runtime such as node runs, is one of the agents that
+# install Claude Code's plugin, named as Flash Console names it. claude when
+# none is found, as before other agents ran the plugin.
+sub real_agent {
+    # Here and not at the top of the file, which runs main before it
+    # reaches its own variables.
+    my %runs_claude_plugins = map { $_ => 1 } qw(claude copilot droid agy qwen devin);
+    my $pid = getppid();
+    for (1 .. 8) {
+        last unless $pid && $pid > 1;
+        open(my $ps, '-|', 'ps', '-o', 'ppid=', '-o', 'args=', '-p', $pid) or last;
+        my $row = <$ps>;
+        close($ps);
+        last unless defined $row && $row =~ /^\s*(\d+)\s+(.*)$/;
+        my ($parent, @words) = ($1, split(' ', $2));
+        for my $word (@words[0 .. ($#words < 1 ? $#words : 1)]) {
+            (my $name = $word) =~ s{^.*/}{};
+            return $name if $runs_claude_plugins{$name};
+        }
+        $pid = $parent;
+    }
+    return 'claude';
 }
 
 # Where Flash Console listens: FLASH_CONSOLE_AGENT_SOCKET when it is an
@@ -971,7 +1008,7 @@ sub answer {
 # the agent named on the command line.
 sub permission_check {
     my ($agent) = @_;
-    return 0 unless ($agent // '') eq 'claude';
+    return 0 unless ($agent // '') eq 'claude' && real_agent() eq 'claude';
 
     # The whole input, or no answer.
     my ($input, $at_end) = read_input();

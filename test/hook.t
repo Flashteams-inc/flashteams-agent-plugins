@@ -2847,4 +2847,58 @@ SKIP: {
     }
 }
 
+# ---------------------------------------------------------------------------
+# Another agent running Claude Code's plugin
+
+# A stand-in for an agent's program: it runs the hook command as its child
+# and waits for it, as the agent does, so the hook finds it among its
+# parents by its name.
+sub as_agent {
+    my ($program) = @_;
+    my $folder = "$TMP/as-$program";
+    make_path($folder);
+    my $path = "$folder/$program";
+    write_file($path, "#!/usr/bin/perl\nexit(system(\@ARGV) >> 8);\n");
+    chmod(0755, $path) or die $!;
+    return $path;
+}
+
+{
+    for my $program (qw(copilot droid agy qwen devin)) {
+        my $stand_in = as_agent($program);
+        my ($command, $env) = agent_command('claude', 'Stop');
+        my $event = hook_event(
+            command => [$stand_in, @$command],
+            input   => { %CLAUDE_INPUT, hook_event_name => 'Stop' },
+            env     => { %PANE, %$env },
+            name    => "claude Stop run by $program",
+        );
+        is($event->{agent}, $program, "Claude Code's hook run by $program: sent under ${program}'s name");
+        is($event->{event}, 'stop', "Claude Code's hook run by $program: the event as Claude Code's");
+
+        my ($check, $check_env) = agent_command('claude', $PERMISSION);
+        my $run = run_hook(
+            command => [$stand_in, @$check],
+            input   => bash_input('flashteams tools'),
+            env     => { HOME => $ADA, %$check_env },
+        );
+        is($run->{stdout}, '', "the permission check run by $program: prints nothing, so $program asks as usual");
+    }
+
+    # Claude Code itself, by its program's name or as node runs it, is
+    # Claude Code.
+    for my $program (qw(claude node)) {
+        my $stand_in = as_agent($program);
+        my ($command, $env) = agent_command('claude', 'Stop');
+        my @command = $program eq 'node' ? ($stand_in, as_agent('claude'), @$command) : ($stand_in, @$command);
+        my $event = hook_event(
+            command => \@command,
+            input   => { %CLAUDE_INPUT, hook_event_name => 'Stop' },
+            env     => { %PANE, %$env },
+            name    => "claude Stop run by $program",
+        );
+        is($event->{agent}, 'claude', "Claude Code's hook run by $program: sent as Claude Code's");
+    }
+}
+
 done_testing();

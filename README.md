@@ -6,6 +6,13 @@ Code, Codex, Grok CLI and Cursor, each named `flashteams`, each with two
 plugins, and for OpenCode, which has no marketplace for skills, the same
 two as folders to copy.
 
+Copilot, Droid, Antigravity, Qwen Code and Devin install the Claude Code
+plugin as it is, with their own plugin commands; Flash Console installs it
+for them. When one of them runs its hooks, the hook reports the agent under
+its own program's name, found among the hook's parent processes, so its
+events are never taken for Claude Code's, and the Bash permission check
+and Claude Code's permission cards stay Claude Code's alone.
+
 **`flashteams`** works with Flash Console, the FlashTeams terminal, and
 needs no sign-in of its own. It gives the agent:
 
