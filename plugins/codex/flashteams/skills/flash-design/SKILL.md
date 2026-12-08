@@ -51,7 +51,9 @@ person the artboards as files.
   one up to date, or take it out (`remove`), when the person asks.
 - `design_export`: a PNG of each artboard, a PDF or one HTML file that
   plays in any browser, answered with a link that downloads it for an
-  hour. Give the person the link.
+  hour. Give the person the link. A PNG of one part of an artboard, such
+  as a single card or button: one file in `files`, `area` `{x, y, w, h}`
+  in its CSS px; `name` names the file.
 - `design_delete`: only when the person asks for that space to be deleted.
   It is gone for everyone it is shared with. Never delete one to start
   over: `design_write` replaces its files.
@@ -159,6 +161,12 @@ space, its files are copied under `ds/<folder>/`.
 - Mark each artboard whose controls work `interactive: true` and link the
   flow with `<a href="Next.fd.html">`. The person plays it, or hands on
   `<link>?play=Main.fd.html`, which opens it playing.
+- How Play arrives at an artboard: its `transition` in the index, `none`,
+  `fade`, `slide`, `push` or `up`, or `data-transition` on one link for
+  that link alone. Pick one for a flow and keep it; people who ask their
+  system for less motion get none.
+- Exports of a page or the whole space leave out artboards `hidden` on
+  the canvas.
 - `<link>?present=<page id>` presents a page's artboards in reading order,
   row by row from the top, so lay a deck out in rows.
 - A printed page: `print: "fixed"` with `paper` `"letter"` (816 × 1056) or
@@ -191,7 +199,12 @@ space, its files are copied under `ds/<folder>/`.
   `fill: true` for a page (below); `interactive: true` when its controls
   work, which gives it Play; `print` `"fixed"` or `"flow"` with `paper`
   `"letter"` or `"a4"`; `radius`; `guides`, up to six column, row or grid
-  guides drawn over it while editing.
+  guides drawn over it while editing; `transition` (above); `hidden`
+  (left off the canvas and out of exports), `locked` (the pointer passes
+  through it) and `group`, an id it shares with the boards and notes
+  chosen and moved with it. These three are the person's choices in
+  Layers: keep them as they are, and never hide, lock or group unless
+  asked.
 - `order`: every board, back to front. Call the first one `Main.fd.html`.
 - `pages`: `[{"id", "name"}]` when the work needs several canvases; ids
   are letters, digits, `_` and `-`.
@@ -201,7 +214,16 @@ space, its files are copied under `ds/<folder>/`.
   row's width, at least 220 px above the row) and `sticky` notes (`w`,
   `color` gray, red, orange, green, teal, blue, purple or pink). Keep the
   shapes a person drew (`rect`, `oval`, `line`, `arrow`, `pen`, `image`)
-  as they are.
+  as they are, with their `rotate` (degrees), `flipX`, `flipY`, a
+  picture's `fit` (`contain`, `cover` or `fill`) and `position`, and the
+  `hidden`, `locked` and `group` boards have too.
+- `textStyles`: shared type, `{"h1": {"name": "Heading", "style":
+  {"font-family": "Inter", "font-size": "28px", "font-weight": "700"}}}`,
+  from font-family, font-size, font-weight, line-height, letter-spacing,
+  text-transform and color. An element using one carries
+  `data-text-style="h1"` and those properties in its own inline style as
+  well. When you change a style, rewrite every element that carries it,
+  in every artboard; the editor does the same.
 - `designSystems`: the design systems installed, each `{space, title,
   folder, version}`. Leave it as it is; `design_install_system` changes it.
 - Paths: letters, digits, `_`, `.` and `-`, folders split by `/`, each
@@ -275,6 +297,13 @@ Rules, each of which fails quietly when broken:
 - `<a href="Pay.fd.html">` moves Play to that artboard. Style the link
   itself as the button: a button inside a link swallows the click.
   `#id` scrolls; `https://` opens a browser tab.
+- Hover, pressed and focus looks are attributes holding declarations,
+  over the element's own style: `fd-hover="background-color: #111; color:
+  #fff"`, `fd-press="transform: scale(0.97)"`, `fd-focus="outline: 2px
+  solid #111"`. Give buttons and links theirs this way, never with
+  `:hover` rules in `<fd-style>`: the properties panel edits these.
+- `fd-hidden` and `fd-locked` on an element are the person's, set from
+  Layers: keep them where they are.
 - The logic is plain JavaScript, `class Artboard extends
   FlashDesign.Artboard`, no imports: `this.props`, `this.state`,
   `setState`, `initialState()`, `values()`, `mounted()`, `updated()`,

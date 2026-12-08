@@ -38,7 +38,7 @@ my $CURSOR     = $PLUGINS{cursor}{flashteams};
 my $CURSOR_MCP = $PLUGINS{cursor}{'flashteams-mcp'};
 my $OPENCODE     = $PLUGINS{opencode}{flashteams};
 my $OPENCODE_MCP = $PLUGINS{opencode}{'flashteams-mcp'};
-my $RELEASE = '1.15.0';
+my $RELEASE = '1.15.1';
 my $MCP_URL = 'https://flashteams-mcp-server.nisitha.workers.dev/mcp';
 my $MCP_SERVER = { mcpServers => { flashteams => { type => 'http', url => $MCP_URL } } };
 
