@@ -41,6 +41,57 @@ def checked(folder, rule=RULE, catalogue=CATALOGUE, scratch=False):
     return results["summary"], {piece["target_name"]: piece for piece in results["pieces"]}
 
 
+class Sealed(unittest.TestCase):
+    """A machine marked sealed (FLASHTEAMS_PROVE_SEALED=1): nothing downloaded, nothing sent."""
+
+    def setUp(self):
+        self.saved = {k: os.environ.get(k) for k in ("FLASHTEAMS_PROVE_SEALED", "FLASHTEAMS_PROVE_DIR")}
+        self.folder = tempfile.mkdtemp()
+        os.environ["FLASHTEAMS_PROVE_DIR"] = self.folder
+        os.environ["FLASHTEAMS_PROVE_SEALED"] = "1"
+        self.download = prove.download
+        prove.download = lambda *a, **k: (_ for _ in ()).throw(AssertionError("a sealed box downloads nothing"))
+
+    def tearDown(self):
+        prove.download = self.download
+        for key, value in self.saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    def test_setup_refuses_and_downloads_nothing(self):
+        code, out, err = run("setup")
+        self.assertEqual(code, 2)
+        self.assertIn("sealed box", err)
+        self.assertFalse(os.path.exists(os.path.join(self.folder, "tools")))
+
+    def test_doctor_offers_no_download_and_says_lean_is_not_here(self):
+        code, out, err = run("doctor")
+        self.assertNotIn("flashteams-prove.py setup", out)
+        self.assertNotIn("setup --lean", out)
+        self.assertIn("not in this box", out)
+        self.assertEqual(code, 2, "nothing is installed in this test's folder")
+
+    def test_doctor_is_content_when_the_tools_came_with_the_machine(self):
+        os.makedirs(os.path.join(prove.sqlglot_dir(), "sqlglot"))
+        solver = os.path.join(self.folder, "tools", "cvc5-" + prove.PINS["cvc5"]["version"], "cvc5")
+        os.makedirs(os.path.dirname(solver))
+        open(solver, "w").close()
+        code, out, err = run("doctor")
+        self.assertEqual(code, 0, out)
+        self.assertIn("(the solver): installed", out)
+        self.assertNotIn("setup", out)
+
+    def test_send_and_stale_send_record_nothing(self):
+        code, out, err = run("send", "--out", self.folder, "--rule-id", "1")
+        self.assertEqual(code, 1)
+        self.assertIn("nothing is recorded in FlashTeams", err)
+        code, out, err = run("stale", "--pieces", os.path.join(self.folder, "results.json"), "--send", "--rule-id", "1")
+        self.assertEqual(code, 1)
+        self.assertIn("nothing is recorded in FlashTeams", err)
+
+
 class Formulas(unittest.TestCase):
     def test_a_part_that_cannot_be_read_grants_nothing_or_everything_by_where_it_stands(self):
         unknown = ("unknown", "function", "f")

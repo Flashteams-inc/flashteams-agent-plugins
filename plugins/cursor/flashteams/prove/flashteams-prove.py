@@ -138,6 +138,18 @@ def prove_dir():
     return os.environ.get("FLASHTEAMS_PROVE_DIR") or os.path.join(os.path.expanduser("~"), ".flashteams", "prove")
 
 
+# A sealed box: a machine whose tools were installed when it was made, from which
+# nothing is downloaded and nothing is sent to FlashTeams (a Flash Agent deep
+# analysis marks its machine so). There setup, send and stale --send refuse, and
+# doctor offers no download.
+SEALED_TOOLS = "This machine is a sealed box: its solver and SQL parser came with it, nothing is downloaded here, and Lean is not in this box."
+SEALED_SEND = "This machine is a sealed box: nothing is recorded in FlashTeams from it. Keep the results with the analysis instead."
+
+
+def sealed():
+    return os.environ.get("FLASHTEAMS_PROVE_SEALED") == "1"
+
+
 def platform_key():
     system = {"Darwin": "darwin", "Linux": "linux", "Windows": "windows"}.get(platform.system())
     machine = platform.machine().lower()
@@ -161,7 +173,7 @@ def cvc5_path():
 def load_sqlglot():
     path = sqlglot_dir()
     if not os.path.isdir(os.path.join(path, "sqlglot")):
-        raise Refusal("The SQL parser is not installed. Run: python3 flashteams-prove.py setup", 2)
+        raise Refusal("The SQL parser is not installed. " + (SEALED_TOOLS if sealed() else "Run: python3 flashteams-prove.py setup"), 2)
     if path not in sys.path:
         sys.path.insert(0, path)
     import sqlglot  # noqa: F401  (the pinned copy, from the folder above)
@@ -303,6 +315,8 @@ def wait_for_setup(limit):
 
 
 def setup(args):
+    if sealed():
+        raise Refusal(SEALED_TOOLS, 2)
     root = prove_dir()
     os.makedirs(os.path.join(root, "lib"), exist_ok=True)
     os.makedirs(os.path.join(root, "tools"), exist_ok=True)
@@ -398,11 +412,15 @@ def doctor(_args):
     pin = PINS["cvc5"]
     have_solver = cvc5_path()
     print(f"cvc5 {pin['version']} (the solver): {'installed' if have_solver else 'missing'}")
-    print(f"Lean {PINS['lean']['version']} (checks a written proof, for rules the solver cannot decide): {'installed' if lean_home() else 'not installed; add it with setup --lean (860 MB download, 3 GB on disk)'}")
+    lean = "installed" if lean_home() else "not in this box" if sealed() else "not installed; add it with setup --lean (860 MB download, 3 GB on disk)"
+    print(f"Lean {PINS['lean']['version']} (checks a written proof, for rules the solver cannot decide): {lean}")
     postgres = find_postgres()
     print(f"PostgreSQL (tries each break on a scratch database): {postgres or 'not found; breaks will be reported as not yet seen on a real database'}")
     if not (have_parser and have_solver):
-        print("\nTo install what is missing, pinned and checked against a pinned checksum:\n  python3 flashteams-prove.py setup")
+        if sealed():
+            print("\n" + SEALED_TOOLS + " What is missing cannot be added here.")
+        else:
+            print("\nTo install what is missing, pinned and checked against a pinned checksum:\n  python3 flashteams-prove.py setup")
         return 2
     return 0
 
@@ -1510,6 +1528,8 @@ def record_pieces(pieces, rule_id, organization_id):
 
 
 def send(args):
+    if sealed():
+        raise Refusal(SEALED_SEND)
     results = read_json(os.path.join(args.out, "results.json"), "results.json")
     pieces = [{key: piece[key] for key in RECORDED if key in piece} for piece in results.get("pieces") or []]
     if not args.unseen:
@@ -2549,6 +2569,8 @@ def pieces_in(data):
 
 
 def stale(args):
+    if args.send and sealed():
+        raise Refusal(SEALED_SEND)
     pieces = pieces_in(read_json(args.pieces, args.pieces))
     if pieces is None:
         raise Refusal(f"{args.pieces} holds no pieces. Give results.json, or what `flashteams list_code_rules --rule_id <id>` answers.")

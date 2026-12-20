@@ -403,3 +403,36 @@ marks each as waiting on a new check so nobody reads an old answer as a
 current one. Pieces that are not in files, such as database policies,
 are listed apart: check them again with step 6 to know whether they
 still stand.
+
+## In a sealed box: a Flash Agent deep analysis
+
+A deep analysis runs this skill on a machine sealed from everything but a
+copy of the customer's stack. It is marked so (FLASHTEAMS_PROVE_SEALED=1),
+and these replace the steps they name:
+
+- **The tools come with the machine.** The helper is
+  /opt/flashteams/prove/flashteams-prove.py; cvc5 and the SQL parser are
+  installed beside it. Nothing is downloaded here, and Lean is not in this
+  box: skip steps 3 and 8, and a piece the solver cannot decide stays not
+  settled, named so. There is no flashteams command and no Flash Console
+  tool. Make work folders under /tmp.
+- **No person approves the wording.** Write the sentence and its exact
+  form yourself, from the code and what the analysis suspects (in place of
+  steps 1 and 5), and keep both with what you record. A rule whose cases
+  show it says more than you meant is reworded before it is checked.
+- **Nothing is recorded in FlashTeams from here.** Skip record_code_rule,
+  step 9 and `send` (the helper refuses it here); what the helper answers
+  goes into the analysis' own record.
+- **A solver answer is never a finding on its own.** A break the helper
+  finds is a set of inputs or actions to try: run it on the copy of the
+  customer's stack, and call it seen running only once the copy showed it.
+- **"Holds" is said apart from "seen running".** A piece that holds holds
+  in a model of the code that gave the code's answers on the generated
+  inputs (for a policy, a model of the policy's text). It is never "the
+  code is safe", and never a weakness seen running.
+- **What it is for here:** inputs or sequences of actions that break an
+  access or workflow rule (a step skipped or repeated, a balance, who may
+  reach what); database read policies and role permission tables; and
+  checking that a fix holds. Most suspicions are quicker tried straight on
+  the copy: use this when the space of inputs or orders is too large to
+  try by hand, or when a rule is written down as data.
