@@ -24,5 +24,15 @@ jobs:
         run: |
           perl -v | sed -n 2p
           shellcheck --version | sed -n 2p
+      - name: Python 3.9, the oldest the prove helper supports
+        if: runner.os == 'Linux'
+        id: oldest
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+          update-environment: false
+      - name: The prove helper compiles on Python 3.9
+        if: runner.os == 'Linux'
+        run: '"${{ steps.oldest.outputs.python-path }}" -m py_compile shared/prove/flashteams-prove.py'
       - name: Run every check
         run: script/check

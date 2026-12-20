@@ -2512,7 +2512,7 @@ def steps(args):
                 f"import matplotlib.pyplot as plt\nfig, ax = plt.subplots(figsize=(7, 5))\nsame = compared_{number}[~compared_{number}['differs']]\noff = compared_{number}[compared_{number}['differs']]\n"
                 f"ax.scatter(same['code: {name}'], same['model: {name}'], s=14, label='the same answer')\n"
                 f"if len(off):\n    ax.scatter(off['code: {name}'], off['model: {name}'], s=40, marker='x', label='different answers')\n"
-                f"ax.set_xlabel('{compared.get("label") or name}, from the code')\nax.set_ylabel('{compared.get("label") or name}, from the model')\nax.set_title('The model against the code, input by input')\nax.legend()\nplt.show()\n"
+                f"ax.set_xlabel('{compared.get('label') or name}, from the code')\nax.set_ylabel('{compared.get('label') or name}, from the model')\nax.set_title('The model against the code, input by input')\nax.legend()\nplt.show()\n"
                 if name
                 else f"compared_{number}.head(50)\n"
             )
