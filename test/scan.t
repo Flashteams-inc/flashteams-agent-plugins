@@ -25,6 +25,9 @@
 #     the summary and report caps, and no folder of this computer;
 #   - send: every field as an argument, the findings on standard input,
 #     and the flashteams command's answer and exit code passed on;
+#   - a sealed box: install, a download and send refused, rules only from
+#     the bundle handed to the box, every scanner with no way out, the
+#     dependency check skipped and said, and doctor with nothing to install;
 #   - that no secret's value appears in any file the helper wrote or
 #     anything it printed.
 
@@ -1362,6 +1365,66 @@ sub payload {
     is_deeply([ map { $_->{fingerprint} } @moved ], [ map { $_->{fingerprint} } @evals ], 'the repeats kept theirs too');
     my ($key) = find_rule($after, 'gitleaks:aws-access-token');
     is($key->{fingerprint}, $old{'gitleaks:aws-access-token src/config.js 3'}, 'and the secret kept its own');
+}
+
+# ---------------------------------------------------------------------------
+# A sealed box: a deep analysis' machine, which reaches nothing outside.
+
+{
+    my ($url, $sum, $file) = bundle(name => 'handed', version => 'aa11bb22cc33');
+    my %sealed = (FLASHTEAMS_SCAN_SEALED => 1, FLASHTEAMS_RULES_BUNDLE => $file, FLASHTEAMS_RULES_SHA256 => $sum,
+        FLASHTEAMS_RULES_DIR => "$TMP/sealed-rules");
+
+    my $r = helper(cwd => $REPO, args => [ 'install', 'trivy' ], env => \%sealed);
+    is($r->{status}, 2, 'install refuses in a sealed box');
+    like($r->{stderr}, qr/sealed box: its scanners came with it/, 'and says the scanners came with the box');
+    is($r->{log}, '', 'without running curl');
+
+    $r = helper(cwd => $REPO, args => [ 'rules', '--url', $url, '--sha256', $sum ], env => \%sealed);
+    is($r->{status}, 2, 'rules takes no address in a sealed box');
+    unlink("$TMP/ft-args");
+    $r = helper(cwd => $REPO, args => ['rules'], env => \%sealed);
+    is($r->{status}, 0, 'rules unpacks the bundle handed to the box') or diag($r->{stderr});
+    is($r->{stdout}, "$TMP/sealed-rules/aa11bb22cc33\n", 'into the rules folder, named for its version');
+    ok(!-e "$TMP/ft-args", 'without asking FlashTeams');
+    my $handed = "$TMP/sealed-rules/aa11bb22cc33";
+
+    $r = helper(cwd => $REPO, args => ['rules'], env => { %sealed, FLASHTEAMS_RULES_SHA256 => 'f' x 64, FLASHTEAMS_RULES_DIR => "$TMP/sealed-other" });
+    is($r->{status}, 1, 'a handed bundle that does not match its checksum is refused');
+    $r = helper(cwd => $REPO, args => ['rules'], env => { %sealed, FLASHTEAMS_RULES_BUNDLE => undef });
+    is($r->{status}, 1, 'rules with no bundle handed refuses');
+    like($r->{stderr}, qr/No FlashTeams rules were handed to this box/, 'and says to scan without them');
+
+    $r = helper(cwd => $REPO, args => ['doctor'], env => \%sealed);
+    is($r->{status}, 0, 'doctor runs in a sealed box');
+    like($r->{stdout}, qr/Scanners in this sealed box/, 'and says it is one');
+    like($r->{stdout}, qr/version aa11bb22cc33, handed to this box/, "with the rules' version");
+    like($r->{stdout}, qr/Dependency vulnerabilities: not in a sealed box/, 'and that the dependency check is not run');
+    unlike($r->{stdout}, qr/install|brew/i, 'and nothing about installing');
+    $r = helper(cwd => $REPO, args => [ 'doctor', '--json' ], env => \%sealed);
+    my $doctor = $JSON->decode($r->{stdout});
+    ok($doctor->{sealed} && !$doctor->{install_works}, 'doctor --json: sealed, and install does not work');
+    is($doctor->{rules}{version}, 'aa11bb22cc33', 'with the handed rules');
+    is_deeply([ sort map { $_->{name} } @{ $doctor->{tools} } ], [qw(git gitleaks opengrep trivy)], 'and the scanners, not curl');
+
+    my $out = work('sealed');
+    $r = helper(cwd => $REPO, args => [ 'run', '--kind', 'security', '--mode', 'full', '--rules', $handed, '--out', $out ], env => \%sealed);
+    is($r->{status}, 0, 'a full scan runs in a sealed box') or diag($r->{stderr});
+    my @trivy = grep { /\Atrivy / } split /\n/, $r->{log};
+    ok(@trivy, 'Trivy ran');
+    ok(!grep({ / fs / } @trivy), 'but not its dependency check');
+    ok(!grep({ !/proxy=http:\/\/127\.0\.0\.1:9\z/ } @trivy), 'and with no way out');
+    my %tools = map { $_->{name} => $_ } @{ json_file("$out/tools.json") };
+    is($tools{'trivy-vuln'}{status}, 'skipped', 'the dependency check is recorded as skipped');
+    like($tools{'trivy-vuln'}{note}, qr/given the product's dependency advisories/, 'with why');
+    is($tools{opengrep}{status}, 'ran', "FlashTeams' code rules ran from the handed bundle");
+    is(json_file("$out/scan.json")->{rules_version}, 'aa11bb22cc33', 'and the scan names their version');
+
+    unlink("$TMP/ft-args");
+    $r = helper(cwd => $REPO, args => [ 'send', '--out', $out ], env => \%sealed);
+    is($r->{status}, 1, 'send refuses in a sealed box');
+    like($r->{stderr}, qr/nothing is recorded in FlashTeams from it/, 'and says so');
+    ok(!-e "$TMP/ft-args", 'without running the flashteams command');
 }
 
 # ---------------------------------------------------------------------------

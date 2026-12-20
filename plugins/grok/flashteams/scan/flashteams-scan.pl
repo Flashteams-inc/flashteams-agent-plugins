@@ -56,6 +56,15 @@
 # FLASHTEAMS_SCAN_TIMEOUT is how long one scanner may run, in seconds
 # (default 1800). FLASHTEAMS_SCAN_PLATFORM (such as linux-x64) stands in for
 # this computer's system and processor, for tests.
+#
+# FLASHTEAMS_SCAN_SEALED=1 marks a sealed box: a machine whose scanners
+# were installed when it was made, which reaches nothing outside, such as
+# the one a Flash Agent deep analysis runs in. There install refuses, rules
+# reads only the bundle handed to the box (FLASHTEAMS_RULES_BUNDLE, a file,
+# held to FLASHTEAMS_RULES_SHA256), every scanner runs with no way out, the
+# dependency check is skipped (the box holds no vulnerability database; the
+# analysis is given the product's dependency advisories instead), and send
+# refuses: nothing is recorded in FlashTeams from the box.
 
 use 5.014;
 use strict;
@@ -156,6 +165,12 @@ my $BUNDLE_MARK = '.flashteams-rules.json';
 # The name opengrep is given for its ignore file, so that it reads none.
 my $NO_IGNORE_FILE = '.flashteams-scan-reads-no-ignore-file';
 my $INSTALLED_MARK = '.flashteams-installed.json';
+
+my $SEALED_TOOLS = 'This machine is a sealed box: its scanners came with it, and nothing is downloaded here.';
+my $SEALED_SEND = 'This machine is a sealed box: nothing is recorded in FlashTeams from it. Keep the results with the analysis instead.';
+my $SEALED_VULN = 'not in a sealed box, which holds no vulnerability database: the analysis is given the product\'s dependency advisories instead';
+
+sub sealed { return ($ENV{FLASHTEAMS_SCAN_SEALED} // '') eq '1' }
 
 
 sub main {
@@ -571,6 +586,7 @@ sub cmd_doctor {
         };
     }
     my %row = map { $_->{name} => $_ } @rows;
+    return sealed_doctor($opt, \@rows) if sealed();
     my @missing = grep { !$row{$_}{found} } @INSTALLABLE;
     my $brew = $os eq 'darwin' && on_path('brew');
     my $can_install = $os ne 'windows' && $row{curl}{found};
@@ -656,6 +672,53 @@ sub cmd_doctor {
     return 0;
 }
 
+# doctor in a sealed box: the scanners it came with and the rules handed to
+# it, and no way to install, as nothing is downloaded here.
+sub sealed_doctor {
+    my ($opt, $rows) = @_;
+    my $bundle = handed_rules();
+    my $rules = {
+        handed  => $bundle ? JSON::PP::true : JSON::PP::false,
+        version => $bundle ? $bundle->{version} : undef,
+    };
+    my @scanners = grep { $_->{name} ne 'curl' && $_->{name} ne 'semgrep' } @$rows;
+    if ($opt->{json}) {
+        print json_codec()->pretty->indent_length(2)->encode({
+            sealed        => JSON::PP::true,
+            install_works => JSON::PP::false,
+            tools         => \@scanners,
+            missing       => [ map { $_->{name} } grep { !$_->{found} } @scanners ],
+            rules         => $rules,
+            dependency_vulnerabilities => 'skipped: ' . $SEALED_VULN,
+        });
+        return 0;
+    }
+    print "Scanners in this sealed box\n";
+    for my $row (@scanners) {
+        printf "  %-9s %s\n", $row->{name}, !$row->{found} ? 'missing'
+          : sprintf('%s (%s)', $row->{version} // '?', !$row->{pinned} ? 'ready' : $row->{checked} ? 'checked' : 'not checked');
+    }
+    print $bundle
+      ? "FlashTeams' rules: version $bundle->{version}, handed to this box. Unpack them with: rules\n"
+      : "FlashTeams' rules: none were handed to this box, so a scan runs gitleaks and Trivy with their own rules and skips the code rules.\n";
+    print "Dependency vulnerabilities: $SEALED_VULN.\n";
+    print "$SEALED_TOOLS\n";
+    return 0;
+}
+
+# The rules bundle handed to a sealed box, read and held to its checksum:
+# its version, or undef when none was handed.
+sub handed_rules {
+    my $file = $ENV{FLASHTEAMS_RULES_BUNDLE} // '';
+    my $sha256 = lc($ENV{FLASHTEAMS_RULES_SHA256} // '');
+    return undef unless $file ne '' && -f $file && $sha256 =~ /\A[0-9a-f]{64}\z/;
+    my $bytes = read_bytes($file, MAX_BUNDLE);
+    return undef unless defined $bytes;
+    my $bundle = eval { check_bundle($bytes, $sha256) };
+    return undef unless ref $bundle eq 'HASH';
+    return { file => $file, sha256 => $sha256, version => $bundle->{version} };
+}
+
 # ---------------------------------------------------------------------------
 # install: the pinned scanners, into the tools folder.
 
@@ -669,6 +732,7 @@ sub sha256_file {
 
 sub cmd_install {
     my @tools = @_;
+    fail(2, $SEALED_TOOLS) if sealed();
     fail(2, 'install: name the scanners to install: ' . join(', ', @INSTALLABLE)) unless @tools;
     for my $tool (@tools) {
         next if $PINS{$tool};
@@ -858,7 +922,16 @@ sub ask_for_rules {
 sub cmd_rules {
     my $opt = options('rules', \@_, 'url=s', 'sha256=s', 'dir=s', 'organization-id=s');
     my ($url, $sha256) = ($opt->{url}, $opt->{sha256});
-    if (!defined $url && !defined $sha256) {
+    if (sealed()) {
+        fail(2, "$SEALED_TOOLS rules reads only the bundle handed to this box: run it without --url and --sha256.")
+          if defined $url || defined $sha256;
+        my $file = $ENV{FLASHTEAMS_RULES_BUNDLE} // '';
+        $sha256 = $ENV{FLASHTEAMS_RULES_SHA256};
+        fail(1, 'No FlashTeams rules were handed to this box. Scan without --rules: gitleaks and Trivy run with their own rules, and the code rules are skipped.')
+          unless $file ne '' && -f $file && defined $sha256;
+        $url = 'file://' . (abs_path($file) // $file);
+    }
+    elsif (!defined $url && !defined $sha256) {
         ($url, $sha256) = ask_for_rules($opt->{'organization-id'});
     }
     fail(2, 'rules: give both --url and --sha256 (from get_scan_rules), or neither to ask FlashTeams through the flashteams command')
@@ -1156,6 +1229,11 @@ sub words_of {
 
 # The environment a scanner runs with: its own temporary folder, and no
 # setting that would point gitleaks at another configuration.
+# A proxy nothing listens on, so a check that should stay offline fails at
+# once instead of fetching.
+my %NO_NETWORK = map { $_ => 'http://127.0.0.1:9' } qw(HTTP_PROXY HTTPS_PROXY http_proxy https_proxy);
+$NO_NETWORK{$_} = '' for qw(NO_PROXY no_proxy);
+
 sub tool_env {
     my ($ctx, %more) = @_;
     return {
@@ -1163,14 +1241,10 @@ sub tool_env {
         GITLEAKS_CONFIG      => undef,
         GITLEAKS_CONFIG_TOML => undef,
         SEMGREP_SEND_METRICS => 'off',
+        (sealed() ? %NO_NETWORK : ()),
         %more,
     };
 }
-
-# A proxy nothing listens on, so a check that should stay offline fails at
-# once instead of fetching.
-my %NO_NETWORK = map { $_ => 'http://127.0.0.1:9' } qw(HTTP_PROXY HTTPS_PROXY http_proxy https_proxy);
-$NO_NETWORK{$_} = '' for qw(NO_PROXY no_proxy);
 
 # gitleaks: its own default rules, then FlashTeams' secret rules when the
 # bundle has them.
@@ -1695,7 +1769,8 @@ sub trivy_config_finding {
 sub run_trivy_vuln {
     my ($ctx) = @_;
     my ($tool, $version, $build) = trivy_tool($ctx, 'trivy-vuln',
-        $ctx->{mode} eq 'quick' ? 'full mode only: dependency vulnerabilities are checked in a full scan, which downloads Trivy\'s database' : undef);
+        sealed() ? $SEALED_VULN
+        : $ctx->{mode} eq 'quick' ? 'full mode only: dependency vulnerabilities are checked in a full scan, which downloads Trivy\'s database' : undef);
     return unless $tool;
     my $cache = $ENV{FLASHTEAMS_TRIVY_CACHE};
     my $report = "$ctx->{raw}/trivy-vuln.json";
@@ -2422,6 +2497,7 @@ sub send_arguments {
 
 sub cmd_send {
     my $opt = options('send', \@_, 'out=s', 'product-id=s', 'organization-id=s');
+    fail(1, $SEALED_SEND) if sealed();
     fail(2, 'send: --out is required') unless defined $opt->{out} && $opt->{out} ne '';
     my $file = "$opt->{out}/payload.json";
     my $payload = read_json($file, 64 * 1024 * 1024);

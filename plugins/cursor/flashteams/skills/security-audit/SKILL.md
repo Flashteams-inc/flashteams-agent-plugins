@@ -284,3 +284,28 @@ Flash Console's socket: run them outside the sandbox when Codex asks.
       or `findings.json`), once per finding. With MCP, call
       `file_scan_tasks` with the same arguments.
     - Fixing them. Change code only after they agree, and do not commit.
+
+## In a sealed box: a Flash Agent deep analysis
+
+A deep analysis may run this skill's scan again on a machine sealed from
+everything but a copy of the customer's stack. It is marked so
+(FLASHTEAMS_SCAN_SEALED=1), and these replace the steps they name:
+
+- **The scanners come with the machine.** The helper is
+  /opt/flashteams/scan/flashteams-scan.pl; gitleaks, opengrep and Trivy are
+  installed beside it. Nothing is downloaded here: skip step 3. There is
+  no flashteams command and no Flash Console tool. Make work folders under
+  /tmp.
+- **The rules were handed to the box.** `perl "HELPER" rules`, with no
+  address, unpacks FlashTeams' rules the analysis was given and prints
+  their folder (step 4). When none were handed, scan without `--rules`.
+- **What is scanned is the analysis' own choice.** Scan the folders of the
+  entry points under analysis, or the whole checkout, in full mode. The
+  dependency check is skipped here and says so: the brief already lists
+  the dependency advisories of the packages those entry points use.
+- **Nothing is recorded in FlashTeams from here.** Skip steps 9 to 14:
+  `send` refuses here. A scanner's finding is never a finding on its own.
+  One the brief already lists (same rule, same place) is answered against
+  it, as the brief says; a new one is raised as a suspicion with the
+  scanner, its rule, the file and line, the commit scanned and the rules'
+  version, then tried on the copy like any other.
