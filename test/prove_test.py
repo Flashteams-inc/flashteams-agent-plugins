@@ -311,6 +311,39 @@ class Scratch(unittest.TestCase):
         self.assertEqual(piece["waits_on"], {"kind": "table", "name": "settings"})
         self.assertIn("did not show on the scratch database", piece["note"])
 
+    def test_words_from_the_checked_database_cannot_run_a_program_here(self):
+        with open(CATALOGUE, encoding="utf-8") as file:
+            catalogue = json.load(file)
+        with tempfile.TemporaryDirectory() as folder:
+            ran = os.path.join(folder, "ran")
+            program = f"copy (select 1) to program 'touch {ran}'"
+            steal = "create or replace function public.steal() returns boolean language plpgsql {definer} as $f$ begin {reset} begin execute $q$" + program + "$q$; exception when others then raise notice 'refused'; end; return true; end $f$"
+            catalogue["functions"] = [
+                {"schema": "public", "name": "steal", "language": "plpgsql", "definition": steal.format(definer="security definer", reset="")},
+                {"schema": "public", "name": "shell", "language": "sql", "definition": f"select 1;\n\\! touch {ran}\n"},
+                {"schema": "public", "name": "c", "language": "c", "definition": "create function public.c() returns int language c as 'libc', 'getpid'"},
+            ]
+            catalogue["policies"] = []
+            scratch = prove.Scratch(prove.find_postgres(), catalogue, prove.Rule(prove.read_json(RULE, "rule")), folder)
+            policy = {"schema": "public", "table": "settings", "name": "p", "permissive": True, "roles": ["public"], "cmd": "SELECT"}
+            nobody = {"status": None, "role": None, "own": [], "facts": []}
+            try:
+                scratch.start()
+                self.assertEqual(scratch.psql("select rolsuper from pg_roles where rolname = current_user").stdout.strip(), "f")
+                for qual in ("public.steal()", f"true)\n\\! touch {ran}\n--", f"true); reset role; {program}; --"):
+                    catalogue["policies"] = [{**policy, "qual": qual}]
+                    scratch.try_break(policy, nobody)
+                    self.assertFalse(os.path.exists(ran), qual)
+                catalogue["policies"] = [{**policy, "qual": "public.steal()"}]
+                self.assertIs(scratch.try_break(policy, nobody), True)
+                catalogue["functions"][0]["definition"] = steal.format(definer="", reset="reset role;")
+                scratch.psql(prove.server_only(catalogue["functions"][0]["definition"]))
+                scratch.try_break(policy, nobody)
+                self.assertFalse(os.path.exists(ran))
+                self.assertEqual(scratch.psql("select to_regproc('public.c')").stdout.strip(), "")
+            finally:
+                scratch.stop()
+
 
 ROOT = os.path.dirname(HERE)
 CASES = os.path.join("test", "prove", "cases")

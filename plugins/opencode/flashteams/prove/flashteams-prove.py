@@ -63,6 +63,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import socket
 import stat
@@ -1245,8 +1246,27 @@ def ident(name):
     return '"' + name.replace('"', '""') + '"'
 
 
+# What the catalogue's helper functions may be written in: neither language can
+# reach the computer the scratch server runs on.
+SCRATCH_LANGUAGES = ("sql", "plpgsql")
+
+
+def server_only(statement):
+    """A statement whose words came from the catalogue, for the server to read
+    and psql not to: psql runs a backslash command wherever it meets one
+    outside a quote, and \\! is a shell. The quote cannot be guessed, so the
+    statement cannot end it."""
+    outer, inner = f"$o{secrets.token_hex(16)}$", f"$i{secrets.token_hex(16)}$"
+    return f"do language plpgsql {outer} begin execute {inner}{statement}{inner}; end {outer};"
+
+
 class Scratch:
-    """A throwaway PostgreSQL holding the catalogue's tables, types and helper functions, with no rows."""
+    """A throwaway PostgreSQL holding the catalogue's tables, types and helper functions, with no rows.
+
+    Whoever can write a policy or a function in the database that is checked
+    chose the words run here, so they run as an ordinary role that owns the
+    tables, on a connection of its own. The superuser, which can start
+    programs, only makes the roles and the empty schemas."""
 
     def __init__(self, bin_dir, catalogue, rule, work):
         self.bin = bin_dir
@@ -1255,19 +1275,30 @@ class Scratch:
         self.data = os.path.join(work, "scratch-postgres")
         self.port = None
         self.notes = []
+        # Names no catalogue can hold, so a policy to postgres is an ordinary role's.
+        self.superuser = "scratch_admin_" + secrets.token_hex(8)
+        self.owner = "scratch_owner_" + secrets.token_hex(8)
+        self.passwords = {self.superuser: secrets.token_hex(24), self.owner: secrets.token_hex(24)}
 
     def tool(self, name):
         return os.path.join(self.bin, name + (".exe" if platform.system() == "Windows" else ""))
 
-    def psql(self, sql, stop=True):
+    def psql(self, sql, stop=True, user=None):
+        user = user or self.owner
         return subprocess.run(
-            [self.tool("psql"), "-h", "127.0.0.1", "-p", str(self.port), "-U", "postgres", "-d", "postgres", "-At", "-q", "-v", f"ON_ERROR_STOP={1 if stop else 0}", "-f", "-"],
-            input=sql, capture_output=True, text=True, timeout=120,
+            [self.tool("psql"), "-X", "-h", "127.0.0.1", "-p", str(self.port), "-U", user, "-d", "postgres", "-At", "-q", "-v", f"ON_ERROR_STOP={1 if stop else 0}", "-f", "-"],
+            input=sql, capture_output=True, text=True, timeout=120, env={**os.environ, "PGPASSWORD": self.passwords[user]},
         )
 
     def start(self):
         shutil.rmtree(self.data, ignore_errors=True)
-        made = subprocess.run([self.tool("initdb"), "-D", self.data, "-U", "postgres", "-A", "trust", "-E", "UTF8", "--no-sync"], capture_output=True, text=True, timeout=120)
+        handle, password_file = tempfile.mkstemp()
+        try:
+            with os.fdopen(handle, "w") as file:
+                file.write(self.passwords[self.superuser] + "\n")
+            made = subprocess.run([self.tool("initdb"), "-D", self.data, "-U", self.superuser, "-A", "scram-sha-256", f"--pwfile={password_file}", "-E", "UTF8", "--no-sync"], capture_output=True, text=True, timeout=120)
+        finally:
+            os.unlink(password_file)
         if made.returncode:
             raise RuntimeError("initdb failed: " + made.stderr.strip()[-300:])
         with socket.socket() as probe:
@@ -1291,9 +1322,16 @@ class Scratch:
             roles |= {role for role in policy.get("roles") or [] if role != "public"}
         schemas = {t["schema"] for t in catalogue.get("tables") or []} | {e["schema"] for e in catalogue.get("enums") or []} | {"auth"}
         enums = {(e["schema"], e["name"]) for e in catalogue.get("enums") or []}
+        owner = ident(self.owner)
         sql = [f"create role {ident(role)};" for role in sorted(roles)]
-        sql += [f"create schema if not exists {ident(schema)};" for schema in sorted(schemas)]
-        sql += [
+        sql += [f"create role {owner} login nosuperuser nocreatedb nocreaterole noreplication password {sql_text(self.passwords[self.owner])};"]
+        # The owner may act as the roles it tries, and as nothing else.
+        sql += [f"grant {ident(role)} to {owner};" for role in sorted(roles)]
+        sql += [f"create schema if not exists {ident(schema)};\nalter schema {ident(schema)} owner to {owner};" for schema in sorted(schemas)]
+        made = self.psql("\n".join(sql), user=self.superuser)
+        if made.returncode:
+            raise RuntimeError("the scratch database could not be made: " + made.stderr.strip()[-400:])
+        sql = [
             "create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;",
             "create function auth.uid() returns uuid language sql stable as $$ select nullif(auth.jwt() ->> 'sub', '')::uuid $$;",
             "create function auth.role() returns text language sql stable as $$ select auth.jwt() ->> 'role' $$;",
@@ -1301,7 +1339,7 @@ class Scratch:
         ]
         for enum in catalogue.get("enums") or []:
             labels = ", ".join(sql_text(label) for label in enum["labels"])
-            sql.append(f"create type {ident(enum['schema'])}.{ident(enum['name'])} as enum ({labels});")
+            sql.append(server_only(f"create type {ident(enum['schema'])}.{ident(enum['name'])} as enum ({labels})"))
 
         def column_type(kind):
             base = kind.rstrip("[]")
@@ -1312,15 +1350,16 @@ class Scratch:
 
         for table in catalogue.get("tables") or []:
             columns = ", ".join(f"{ident(name)} {column_type(kind)}" for name, kind in table.get("columns") or [])
-            sql.append(f"create table {ident(table['schema'])}.{ident(table['name'])} ({columns});")
+            sql.append(server_only(f"create table {ident(table['schema'])}.{ident(table['name'])} ({columns})"))
         for schema in sorted(schemas):
             sql.append(f"grant usage on schema {ident(schema)} to public;")
             sql.append(f"grant select on all tables in schema {ident(schema)} to public;")
         done = self.psql("\n".join(sql))
         if done.returncode:
             raise RuntimeError("the scratch database could not be made: " + done.stderr.strip()[-400:])
-        functions = "set check_function_bodies = off;\n" + "\n".join((fn.get("definition") or "").rstrip().rstrip(";") + ";" for fn in catalogue.get("functions") or [])
-        self.psql(functions, stop=False)
+        functions = [server_only(fn["definition"].rstrip().rstrip(";")) for fn in catalogue.get("functions") or []
+                     if fn.get("definition") and fn.get("language") in SCRATCH_LANGUAGES]
+        self.psql("set check_function_bodies = off;\n" + "\n".join(functions), stop=False)
 
     def try_break(self, policy, witness):
         """True when the person the solver found reads the row; False when not; a string when it could not be tried."""
@@ -1343,7 +1382,7 @@ class Scratch:
             elif re.fullmatch(r"\(?\s*[A-Za-z_][A-Za-z0-9_]*\s*\)?", fact) and fact.strip("() ") in columns:
                 row.setdefault(fact.strip("() "), "true")
         # A table whose row security is off is tried as it is: no policies apply.
-        setup = [f"alter table {table} enable row level security;"] if policy["name"] is not None else []
+        setup = [f"alter table {table} enable row level security"] if policy["name"] is not None else []
         for other in self.catalogue.get("policies") or []:
             if policy["name"] is None:
                 break
@@ -1353,17 +1392,17 @@ class Scratch:
                 continue  # another permissive policy can only let more be read
             kind = "permissive" if other.get("permissive", True) else "restrictive"
             to = ", ".join("public" if role == "public" else ident(role) for role in other.get("roles") or ["public"])
-            setup.append(f"create policy {ident(other['name'])} on {table} as {kind} for select to {to} using ({other.get('qual') or 'true'});")
+            setup.append(f"create policy {ident(other['name'])} on {table} as {kind} for select to {to} using ({other.get('qual') or 'true'})")
         if witness["status"] is not None:
             fields = [rule.member_person, rule.member_group, rule.member_status]
             values = [sql_text(PERSON), sql_text(ORG), sql_text(witness["status"])]
             if rule.member_role and witness["role"] is not None:
                 fields.append(rule.member_role)
                 values.append(sql_text(witness["role"]))
-            setup.append(f"insert into {member} ({', '.join(ident(f) for f in fields)}) values ({', '.join(values)});")
-        setup.append(f"insert into {table} ({', '.join(ident(c) for c in row)}) values ({', '.join(row.values())});")
+            setup.append(f"insert into {member} ({', '.join(ident(f) for f in fields)}) values ({', '.join(values)})")
+        setup.append(f"insert into {table} ({', '.join(ident(c) for c in row)}) values ({', '.join(row.values())})")
         claims = json.dumps({"sub": PERSON, "role": rule.role})
-        script = "begin;\n" + "\n".join(setup) + f"\nset local role {ident(rule.role)};\nselect set_config('request.jwt.claims', {sql_text(claims)}, true);\n"
+        script = "begin;\n" + "\n".join(server_only(statement) for statement in setup) + f"\nset local role {ident(rule.role)};\nselect set_config('request.jwt.claims', {sql_text(claims)}, true);\n"
         script += f"select 'ROWS_READ=' || count(*) from {table} where {ident(rule.group_column)} = {sql_text(ORG)};\nrollback;\n"
         done = self.psql(script)
         seen = re.search(r"ROWS_READ=(\d+)", done.stdout)
