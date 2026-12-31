@@ -391,7 +391,10 @@ sub check_shape {
     my ($findings, $what) = @_;
     my @bad;
     for my $f (@$findings) {
-        push @bad, 'keys ' . join(',', sort keys %$f) if join(',', sort keys %$f) ne join(',', sort keys %FINDING_KEYS);
+        # causes only on a finding whose agent gave them
+        my $keys = join(',', grep { $_ ne 'causes' } sort keys %$f);
+        push @bad, "keys $keys" if $keys ne join(',', sort keys %FINDING_KEYS);
+        push @bad, 'causes' if exists $f->{causes} && !(ref $f->{causes} eq 'ARRAY' && @{ $f->{causes} });
         push @bad, "fingerprint $f->{fingerprint}" unless ($f->{fingerprint} // '') =~ /\A[0-9a-f]{32}\z/;
         push @bad, "category $f->{category}" unless ($f->{category} // '') =~ /\A(?:secret|security|hotspot|sql|iac|dependency|architecture)\z/;
         push @bad, "severity $f->{severity}" unless defined $SEVERITY_RANK{ $f->{severity} // '' };
@@ -1180,7 +1183,8 @@ sub payload {
         notes   => { $sql + 1 => { detail => "The id comes straight from the address bar, in $REPO/src/server.js.", recommendation => 'Use db.query(sql, [id]).' } },
         add     => [
             { category => 'security', severity => 'high', title => 'Admin routes have no auth check', path => './src/admin.js', line => 3,
-              rule => 'agent.security.missing-auth', detail => 'Anyone can call them.', recommendation => 'Add the auth middleware.' },
+              rule => 'agent.security.missing-auth', detail => 'Anyone can call them.', recommendation => 'Add the auth middleware.',
+              causes => ['caller_not_proven'] },
             { category => 'architecture', severity => 'low', title => 'One module does everything' },
         ],
     });
@@ -1196,9 +1200,11 @@ sub payload {
     my ($added) = grep { $_->{rule} eq 'agent.security.missing-auth' } @{ $payload->{findings} };
     is_deeply($added, { fingerprint => substr(sha256_hex("agent.security.missing-auth\nsrc/admin.js\nAdmin routes have no auth check"), 0, 32),
         category => 'security', tool => 'agent', rule => 'agent.security.missing-auth', severity => 'high', path => 'src/admin.js', line => 3,
-        title => 'Admin routes have no auth check', detail => 'Anyone can call them.', recommendation => 'Add the auth middleware.', cwe => undef },
+        title => 'Admin routes have no auth check', detail => 'Anyone can call them.', recommendation => 'Add the auth middleware.', cwe => undef,
+        causes => ['caller_not_proven'] },
         'an added finding, from the agent');
     my ($bare) = grep { $_->{title} eq 'One module does everything' } @{ $payload->{findings} };
+    ok(!exists $bare->{causes}, 'a finding with no causes has no such field');
     is_deeply([ @$bare{qw(rule path line detail)} ], [ 'agent.architecture', undef, undef, '' ], 'an added finding needs only a category, severity and title');
     check_shape($payload->{findings}, 'payload with notes');
 
@@ -1209,6 +1215,7 @@ sub payload {
         [ { add => [ { category => 'security', severity => 'low', title => 'x', path => '/etc/passwd' } ] }, qr/relative to the repository root/, 'an absolute path' ],
         [ { add => [ { category => 'security', severity => 'low', title => 'x', path => '../x' } ] }, qr/without \.\./, 'a path out of the repository' ],
         [ { add => [ { category => 'security', severity => 'low', title => '' } ] }, qr/no title/, 'no title' ],
+        [ { add => [ { category => 'security', severity => 'low', title => 'x', causes => 'no_access_check' } ] }, qr/not a list of ids/, 'causes that are not a list' ],
         [ { remove => [1] }, qr/keys this does not read: remove/, 'a key it does not read' ],
     ) {
         write_json($NOTES, $bad->[0]);

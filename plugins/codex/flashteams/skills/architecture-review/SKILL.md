@@ -137,6 +137,13 @@ and tell the person the results were not sent to FlashTeams.
    - Exit 1 with `"reason": "repository_not_linked"`: show the person the
      `products` in the answer, ask which one this checkout belongs to, and
      send again with `--product-id <id>` (with MCP, add `product_id`).
+   - Exit 1 with `"reason": "causes_required"`: nothing was recorded yet.
+     The answer lists the findings of yours that do not say why they are
+     possible, and FlashTeams' list of causes with when each is true. Give
+     each one `"causes": ["<id>"]` in the notes' `add`, one to three ids,
+     the main one first, by why it is possible and not by what someone
+     gains; `other` when none is true. Build the payload again and send it
+     again. Do this yourself, without asking the person.
    - Exit 1 otherwise: read the reason and tell the person.
    - Exit 3 or 4: tell the person what the message says.
    - Exit 5: it may have been recorded. Do not send it again on your own;

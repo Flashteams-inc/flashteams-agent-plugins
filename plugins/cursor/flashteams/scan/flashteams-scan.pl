@@ -82,7 +82,7 @@ use JSON::PP ();
 use POSIX ();
 use Time::HiRes ();
 
-our $VERSION = '1.15.2';
+our $VERSION = '1.15.3';
 
 my @SEVERITIES = qw(critical high medium low info);
 my %SEVERITY_RANK = map { $SEVERITIES[$_] => $_ } 0 .. $#SEVERITIES;
@@ -2287,6 +2287,16 @@ sub note_path {
     return $path;
 }
 
+# Why a finding is possible, as ids of FlashTeams' list. FlashTeams keeps the
+# list and says which ids are wrong.
+sub note_causes {
+    my ($value, $which) = @_;
+    return undef unless defined $value;
+    fail(1, "payload: the causes of $which are not a list of ids, such as [\"no_access_check\"]")
+      if ref $value ne 'ARRAY' || grep { !defined $_ || ref $_ || !/\A[a-z_]{1,60}\z/ } @$value;
+    return @$value ? [@$value] : undef;
+}
+
 # The agent's notes: findings to dismiss, words for some, and findings of
 # its own.
 sub apply_notes {
@@ -2320,6 +2330,7 @@ sub apply_notes {
             $copy{detail} = without_local_paths(note_text($note->{detail}, MAX_DETAIL, 'detail'), $root) if defined $note->{detail};
             $copy{recommendation} = without_local_paths(note_text($note->{recommendation}, MAX_DETAIL, 'recommendation'), $root)
               if defined $note->{recommendation};
+            $copy{causes} = note_causes($note->{causes}, "finding $key") if defined $note->{causes};
             $kept[ $id - 1 ] = \%copy;
         }
     }
@@ -2357,6 +2368,7 @@ sub apply_notes {
                 detail         => without_local_paths(note_text($add->{detail}, MAX_DETAIL, 'detail'), $root),
                 recommendation => without_local_paths(note_text($add->{recommendation}, MAX_DETAIL, 'recommendation'), $root),
                 cwe            => $cwe,
+                causes         => note_causes($add->{causes}, "the $which"),
             };
         }
     }
@@ -2371,6 +2383,7 @@ sub payload_finding {
     my %out = map { $_ => $finding->{$_} } qw(fingerprint category tool rule severity path line title detail recommendation cwe);
     $out{line} = defined $out{line} ? 0 + $out{line} : undef;
     $out{$_} = without_local_paths($out{$_} // '', $root) for qw(title detail recommendation);
+    $out{causes} = $finding->{causes} if $finding->{causes};
     return \%out;
 }
 
